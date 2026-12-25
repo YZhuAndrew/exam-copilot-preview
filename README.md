@@ -30,7 +30,7 @@
 
 ## 快速开始
 
-1. 从 [最新 Release](https://github.com/YZhuAndrew/exam-copilot-preview/releases/latest) 下载 `exam-copilot-preview.html`；
+1. 从官网 <https://exam.yzhu.host> 的「更新与反馈」下载（国内直连，无需访问 GitHub），或从 [最新 Release](https://github.com/YZhuAndrew/exam-copilot-preview/releases/latest) 下载 `exam-copilot-preview.html`（备用）；
 2. 用 Chrome / Edge / Safari 打开（双击即可，无需安装、无需联网）；
 3. 演示内容自动就位，直接开始刷题。想刷自己的题，把整理好的 CSV / XLSX 拖进「题库管理」即可。
 
@@ -72,7 +72,7 @@ node test/regression.mjs
 
 - `parts/` 是源码分片（按文件名序合并），改代码只改这里；
 - `demo/demo-content.json` 是演示内容，构建时注入，空库时灌入、绝不覆盖用户数据；
-- 发版：改 `parts/p01-head.html` 里的 `EC_VERSION` → 构建 → 回归 → `gh release create vX.Y.Z exam-copilot-preview.html`（附件名固定，应用内「下载新版」直链才生效）。
+- 发版：改 `parts/p01-head.html` 里的 `EC_VERSION` → 构建 → 回归 → `cp exam-copilot-preview.html site/download/`（官网「下载到本机 / 在线打开」直链随 site 推送即时生效）→ `gh release create vX.Y.Z exam-copilot-preview.html`（附件名固定，应用内「下载新版」直链才生效）。
 
 </details>
 
