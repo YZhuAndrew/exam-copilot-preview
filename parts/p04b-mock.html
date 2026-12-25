@@ -21,10 +21,10 @@ function mockPillRemove(){ const b=document.getElementById('mockPill'); if(b) b.
 function getMockPapers(){
   let p=DB.read('mockPapers',null);
   if(!p){
-    /* 首次初始化：演示卷 ＋ build.py 注入的 CPA 六科默认卷（window.__EC_DEMO_PAPERS__）。
-     * 只在完全为空时写一次，已有试卷（含删到剩一张）绝不追加，与演示内容「绝不覆盖用户数据」同口径 */
+    /* 首次初始化：演示卷 ＋ build.py 注入的 CPA 六科默认卷（window.__EC_CPA_PAPERS__）。
+     * 只在完全为空时写一次；老用户补装走灌入脚本的 cpaVer 块（查重追加），此处不重复处理 */
     p=[buildDemoPaper()];
-    const dp=window.__EC_DEMO_PAPERS__;
+    const dp=window.__EC_CPA_PAPERS__;
     if(Array.isArray(dp)&&dp.length) p=p.concat(dp);
     DB.write('mockPapers',p);
   }

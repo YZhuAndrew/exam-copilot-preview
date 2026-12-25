@@ -28,28 +28,48 @@ OUT = os.path.join(ROOT, 'exam-copilot-preview.html')
 DEMO_PATH = os.path.join(ROOT, 'demo', 'demo-content.json')
 CPA_PATH = os.path.join(ROOT, 'demo', 'cpa-content.json')
 DEMO_VER = 'demo-2'
+CPA_VER = 'cpa-1'
 DENY = ('面试', '竞岗', '演讲', 'renderInterview', 'renderSpeech', '横税', '上饶', '强基培训')
 
 INJECT = """<script>
-/* ===== 演示内容灌入（build.py 生成，勿手改）：存储前缀 ecp:，空库时一次性写入，绝不覆盖已有数据 ===== */
-window.__EC_DEMO_BANKS__=__BANKS__;
+/* ===== 演示与默认内容灌入（build.py 生成，勿手改）：存储前缀 ecp:，只补空缺 / 查重追加，绝不覆盖已有数据 ===== */
+window.__EC_DEMO_BANKS__=__DEMO_BANKS__;
 window.__EC_DEMO_ESSAY__=__ESSAY__;
-window.__EC_DEMO_PAPERS__=__PAPERS__;
+window.__EC_CPA_BANKS__=__CPA_BANKS__;
+window.__EC_CPA_PAPERS__=__CPA_PAPERS__;
 (function(){
   var P='ecp:';
-  function hasReal(k){ try{ var v=JSON.parse(localStorage.getItem(k)||'null'); return Array.isArray(v)&&v.length>0; }catch(e){ return false; } }
+  function arr(k){ try{ var v=JSON.parse(localStorage.getItem(k)||'null'); return Array.isArray(v)?v:null; }catch(e){ return null; } }
   try{
-    if(localStorage.getItem(P+'demoVer')==='%DEMO_VER%') return;
-    var b=window.__EC_DEMO_BANKS__;
-    if(b&&b.length&&!hasReal(P+'banks')){
-      try{ localStorage.setItem(P+'banks', JSON.stringify(b)); }
-      catch(e){ alert('演示题库写入失败：浏览器未允许本地存储（常见于无痕模式或隐私设置）。\\n请改用普通窗口打开本文件。'); }
+    /* 演示内容：demoVer 驱动，只补空缺 */
+    if(localStorage.getItem(P+'demoVer')!=='%DEMO_VER%'){
+      var b=arr(P+'banks');
+      if((!b||!b.length)&&window.__EC_DEMO_BANKS__&&window.__EC_DEMO_BANKS__.length){
+        try{ localStorage.setItem(P+'banks', JSON.stringify(window.__EC_DEMO_BANKS__)); }
+        catch(e){ alert('演示题库写入失败：浏览器未允许本地存储（常见于无痕模式或隐私设置）。\\n请改用普通窗口打开本文件。'); }
+      }
+      var s=arr(P+'essayQs');
+      if((!s||!s.length)&&window.__EC_DEMO_ESSAY__&&window.__EC_DEMO_ESSAY__.length){
+        try{ localStorage.setItem(P+'essayQs', JSON.stringify(window.__EC_DEMO_ESSAY__)); }catch(e){}
+      }
+      localStorage.setItem(P+'demoVer','%DEMO_VER%');
     }
-    var s=window.__EC_DEMO_ESSAY__;
-    if(s&&s.length&&!hasReal(P+'essayQs')){
-      try{ localStorage.setItem(P+'essayQs', JSON.stringify(s)); }catch(e){}
+    /* CPA 默认题库：独立 cpaVer 驱动，跨版本升级补装一次。按库 id 与库名查重追加（老用户已手动导入
+     * 同名库 / 同 id 库的跳过该项），mockPapers 已存在且没有 CPA 卷时追加——绝不改动用户已有条目 */
+    if(localStorage.getItem(P+'cpaVer')!=='%CPA_VER%'){
+      var ab=arr(P+'banks')||[];
+      var have={}; ab.forEach(function(x){ if(x){ have[x.id||'']=1; have['n:'+(x.name||'')]=1; } });
+      var add=(window.__EC_CPA_BANKS__||[]).filter(function(x){ return x&&!have[x.id||'']&&!have['n:'+(x.name||'')]; });
+      if(add.length){
+        try{ localStorage.setItem(P+'banks', JSON.stringify(ab.concat(add))); }
+        catch(e){ alert('CPA 题库写入失败：本地存储空间不足或被禁用。\\n可在「题库管理」单独导入题库文件。'); }
+      }
+      var mp=arr(P+'mockPapers');
+      if(mp!==null&&!mp.some(function(x){ return x&&/^mpcpa-/.test(x.id||''); })&&(window.__EC_CPA_PAPERS__||[]).length){
+        try{ localStorage.setItem(P+'mockPapers', JSON.stringify(mp.concat(window.__EC_CPA_PAPERS__))); }catch(e){}
+      }
+      localStorage.setItem(P+'cpaVer','%CPA_VER%');
     }
-    localStorage.setItem(P+'demoVer','%DEMO_VER%');
   }catch(e){
     alert('演示内容灌入异常：'+e.message+'\\n若题库为空，请换 Chrome/Edge 普通窗口重新打开。');
   }
@@ -115,12 +135,12 @@ def load_cpa():
     return d.get('banks') or [], d.get('papers') or []
 
 
-def inject(html, banks, essay, papers):
-    b_compact = json.dumps(banks, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/') if banks else 'null'
-    s_compact = json.dumps(essay, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/') if essay else 'null'
-    p_compact = json.dumps(papers, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/') if papers else 'null'
-    script = (INJECT.replace('__BANKS__', b_compact).replace('__ESSAY__', s_compact)
-              .replace('__PAPERS__', p_compact).replace('%DEMO_VER%', DEMO_VER))
+def inject(html, demo_banks, essay, cpa_banks, cpa_papers):
+    def comp(v):
+        return json.dumps(v, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/') if v else 'null'
+    script = (INJECT.replace('__DEMO_BANKS__', comp(demo_banks)).replace('__ESSAY__', comp(essay))
+              .replace('__CPA_BANKS__', comp(cpa_banks)).replace('__CPA_PAPERS__', comp(cpa_papers))
+              .replace('%DEMO_VER%', DEMO_VER).replace('%CPA_VER%', CPA_VER))
     marker = '<meta charset="UTF-8">'
     out = html.replace(marker, marker + '\n' + script, 1)
     if out == html:
@@ -131,14 +151,13 @@ def inject(html, banks, essay, papers):
 if __name__ == '__main__':
     html = merge_parts()
     guard(html)
-    banks, essay = load_demo()
+    demo_banks, essay = load_demo()
     cpa_banks, cpa_papers = load_cpa()
-    banks = (banks or []) + cpa_banks
-    papers = cpa_papers
-    if banks:
-        print(f'✓ 演示与默认内容：题库 {len(banks)} 个共 {sum(len(b["questions"]) for b in banks)} 题'
-              f'（演示 {len(banks) - len(cpa_banks)} 库 ＋ CPA 默认 {len(cpa_banks)} 库）、'
-              f'写作题 {len(essay)} 道、默认模拟卷 {len(papers)} 张')
-    html = inject(html, banks, essay, papers)
+    total = sum(len(b['questions']) for b in demo_banks) + sum(len(b['questions']) for b in cpa_banks)
+    if demo_banks or cpa_banks:
+        print(f'✓ 演示与默认内容：题库 {len(demo_banks) + len(cpa_banks)} 个共 {total} 题'
+              f'（演示 {len(demo_banks)} 库 ＋ CPA 默认 {len(cpa_banks)} 库）、'
+              f'写作题 {len(essay)} 道、默认模拟卷 {len(cpa_papers)} 张（cpaVer={CPA_VER} 升级补装）')
+    html = inject(html, demo_banks, essay, cpa_banks, cpa_papers)
     open(OUT, 'w', encoding='utf-8').write(html)
     print(f'✓ {os.path.basename(OUT)} 生成（{len(html) / 1024:.0f} KB）')

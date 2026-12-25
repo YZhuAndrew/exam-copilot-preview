@@ -42,9 +42,9 @@ console.log('3 守卫：禁词 / 存储前缀 / 敏感串');
   ok(!html.includes('/Users/'), '无本机路径');
 }
 
-console.log('4 演示内容灌入：首灌 / 幂等 / 已有数据不覆盖 / 写失败告警');
+console.log('4 演示与默认内容灌入：首灌 / 幂等 / 升级补装 / 查重 / 写失败告警');
 {
-  const script = grab(html, /\/\* ===== 演示内容灌入[\s\S]*?<\/script>/).replace(/^<script>\n?/, '').replace(/\n?<\/script>$/, '');
+  const script = grab(html, /\/\* ===== 演示与默认内容灌入[\s\S]*?<\/script>/).replace(/^<script>\n?/, '').replace(/\n?<\/script>$/, '');
   ok(!!script, '灌入脚本可从产物提取');
   const makeStore = (over) => {
     const map = new Map(Object.entries(over || {}));
@@ -55,49 +55,65 @@ console.log('4 演示内容灌入：首灌 / 幂等 / 已有数据不覆盖 / �
     const store = makeStore(over);
     const alerts = [];
     const ctx = { window: { __EC_DEMO_BANKS__: [{ id: 'bk:demo1', name: '演示库', questions: [{ uid: 'demo1:1:1' }] }],
-      __EC_DEMO_ESSAY__: [{ id: 'demo-essay-1', title: '演示写作' }], __EC_DEMO_PAPERS__: [{ id: 'mpdemo', title: '演示卷' }] },
+      __EC_DEMO_ESSAY__: [{ id: 'demo-essay-1', title: '演示写作' }],
+      __EC_CPA_BANKS__: [{ id: 'bk:cpa-x', name: 'CPA', questions: [] }],
+      __EC_CPA_PAPERS__: [{ id: 'mpcpa-x', title: 'CPA卷' }] },
       localStorage: store, alert: m => alerts.push(m) };
     ctx.window.localStorage = store;
     vm.createContext(ctx);
     vm.runInContext(script, ctx);
     return { store, alerts };
   };
-  const demoVer = 'demo-2';   /* demoVer 存的是裸字符串，非 JSON */
+  const demoVer = 'demo-2', cpaVer = 'cpa-1';   /* 版本标记存的是裸字符串，非 JSON */
+  /* 全新用户：演示 2 库先写、CPA 6 库追加 → 8 库 344 题；mockPapers 留给应用首灌（演示＋CPA 卷） */
   const r1 = run();
   const banks1 = JSON.parse(r1.store.getItem('ecp:banks'));
   ok(banks1.length === 8 && banks1.reduce((n, b) => n + b.questions.length, 0) === 344
      && JSON.parse(r1.store.getItem('ecp:essayQs')).length === 2
-     && r1.store.getItem('ecp:demoVer') === demoVer, '首灌：演示＋CPA 题库写入（8 库 344 题）与写作题，版本标记落盘');
+     && r1.store.getItem('ecp:demoVer') === demoVer && r1.store.getItem('ecp:cpaVer') === cpaVer
+     && r1.store.getItem('ecp:mockPapers') === null, '首灌：演示＋CPA 题库写入（8 库 344 题）、双版本标记落盘、mockPapers 留给应用首灌');
+  /* v0.1.2 老用户（demoVer 已是 demo-2、无 cpaVer）：自有库与自有卷保留，追加 CPA */
   const ownBanks = JSON.stringify([{ id: 'user', name: '自有库', questions: [{ uid: 'u1' }] }]);
-  const r2 = run({ 'ecp:banks': ownBanks, 'ecp:essayQs': JSON.stringify([{ id: 'own', title: '自己的题' }]), 'ecp:demoVer': demoVer });
-  ok(r2.store.getItem('ecp:banks') === ownBanks && JSON.parse(r2.store.getItem('ecp:essayQs'))[0].id === 'own',
-    '幂等：版本标记存在时整体跳过，自有数据不动');
-  const r3 = run({ 'ecp:banks': ownBanks });
-  ok(r3.store.getItem('ecp:banks') === ownBanks && JSON.parse(r3.store.getItem('ecp:essayQs')).length === 2,
-    '已有题库不覆盖，但空缺的写作题仍补灌');
-  const r4 = run({ '.__throw__': 1 });
-  ok(r4.alerts.some(a => a.includes('演示题库写入失败')), '写失败：弹告警不中断');
+  const ownPapers = JSON.stringify([{ id: 'my-paper', title: '自有卷' }]);
+  const r2 = run({ 'ecp:banks': ownBanks, 'ecp:mockPapers': ownPapers, 'ecp:demoVer': demoVer });
+  const b2 = JSON.parse(r2.store.getItem('ecp:banks')), p2 = JSON.parse(r2.store.getItem('ecp:mockPapers'));
+  ok(b2.length === 7 && b2[0].id === 'user' && p2.length === 7 && p2[0].id === 'my-paper'
+     && r2.store.getItem('ecp:cpaVer') === cpaVer, '升级补装：v0.1.2 老用户追加 CPA 6 库与 6 卷，自有条目在前原样保留');
+  /* 真幂等（双版本标记都匹配）：一切不动 */
+  const r3 = run({ 'ecp:banks': ownBanks, 'ecp:mockPapers': ownPapers, 'ecp:demoVer': demoVer, 'ecp:cpaVer': cpaVer });
+  ok(r3.store.getItem('ecp:banks') === ownBanks && r3.store.getItem('ecp:mockPapers') === ownPapers,
+    '幂等：双版本标记齐时整体跳过，自有数据不动');
+  /* 查重：已有同名/同 id 库跳过该项，只补其余 */
+  const oneCpa = JSON.stringify([{ id: 'bk:cpa-acc', name: 'CPA会计', questions: [] }]);
+  const r4 = run({ 'ecp:banks': oneCpa, 'ecp:demoVer': demoVer, 'ecp:mockPapers': ownPapers });
+  const b4 = JSON.parse(r4.store.getItem('ecp:banks'));
+  ok(b4.length === 6 && b4[0].id === 'bk:cpa-acc' && !b4.some(x => x.id === 'user'),
+    '查重追加：已有 bk:cpa-acc / 同名库时跳过该项，只补其余 5 库');
+  const r5 = run({ '.__throw__': 1 });
+  ok(r5.alerts.some(a => a.includes('演示题库写入失败')) || r5.alerts.some(a => a.includes('CPA 题库写入失败')),
+    '写失败：弹告警不中断');
 }
 
-console.log('4b CPA 默认题库与模拟卷：注入完整 / 首灌合并 / 已有不动');
+console.log('4b CPA 默认题库与模拟卷：注入完整 / 免责口径 / 应用首灌合并');
 {
   const CPA_IDS = ['bk:cpa-acc', 'bk:cpa-aud', 'bk:cpa-fm', 'bk:cpa-tax', 'bk:cpa-law', 'bk:cpa-str'];
   const CPA_TITLES = ['CPA会计·主观题专项', 'CPA审计·主观题专项', 'CPA财务成本管理·主观题专项',
     'CPA税法·主观题专项', 'CPA经济法·主观题专项', 'CPA公司战略与风险管理·主观题专项'];
   const missing = [...CPA_IDS, ...CPA_TITLES].filter(s => !html.includes(s));
   ok(!missing.length, '产物注入六个 CPA 题库 id 与六张主观卷标题' + (missing.length ? '，缺：' + missing.join('、') : ''));
-  ok(html.includes('window.__EC_DEMO_PAPERS__=[') && html.includes("localStorage.getItem(P+'demoVer')==='demo-2'"),
-    '灌入脚本注入默认模拟卷变量并升版 demo-2');
+  ok(html.includes('window.__EC_CPA_BANKS__=[') && html.includes('window.__EC_CPA_PAPERS__=[')
+     && html.includes("localStorage.getItem(P+'cpaVer')!=='cpa-1'"),
+    '灌入脚本注入 CPA 库 / 卷变量，cpaVer=cpa-1 升级补装标记就位');
   ok(part('p07-stats-settings.html').includes('从互联网公开渠道获取的开源题库整理而成')
      && part('p01-head.html').includes('默认题库来自互联网公开渠道获取的开源题库'),
     '免责声明与导入面板含题库来源与侵权联系口径');
 
-  /* getMockPapers：空卷首灌 = 演示卷 + 6 张 CPA 卷一次写入；已有试卷绝不追加 */
+  /* getMockPapers：空卷首灌 = 演示卷 + 6 张 CPA 卷一次写入；已有试卷不动（补装走灌入脚本） */
   const p04b = part('p04b-mock.html');
   const fn = grab(p04b, /function getMockPapers[\s\S]*?\n\}/);
   const mk = (existing, papers) => {
     let stored = existing, writes = 0;
-    const ctx = { window: { __EC_DEMO_PAPERS__: papers },
+    const ctx = { window: { __EC_CPA_PAPERS__: papers },
       DB: { read: () => stored, write: (k, v) => { writes++; stored = v; } },
       buildDemoPaper: () => ({ id: 'demo-paper', title: '演示卷' }) };
     vm.createContext(ctx); vm.runInContext(fn, ctx);
@@ -109,7 +125,7 @@ console.log('4b CPA 默认题库与模拟卷：注入完整 / 首灌合并 / 已
     '空卷首灌：演示卷＋6 张 CPA 默认卷一次写入');
   const own = JSON.stringify([{ id: 'my-paper' }]);
   const r2 = mk(own, CPA6);
-  ok(r2.stored === own && r2.writes === 0, '已有试卷（含删到只剩一张）绝不追加');
+  ok(r2.stored === own && r2.writes === 0, '已有试卷不动（老用户补装由灌入脚本查重追加）');
 }
 
 console.log('5 导入消毒：id 白名单 / 难度钳制 / AI 标注枚举 / 数值化');
