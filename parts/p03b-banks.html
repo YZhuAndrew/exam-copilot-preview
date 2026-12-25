@@ -1,0 +1,364 @@
+<script>
+/* ================================================================
+ * 模块一·B：题库管理（导入 xlsx/CSV/JSON · 导出 CSV/JSON · 题库列表 · 删除）
+ * 独立于练习视图：题库只在这里导入维护，练习页只管出题作答
+ * ================================================================ */
+let IMPORT_PREVIEW = null;
+
+function renderBanksIfActive(){ const el=$('#view-banks'); if(el&&el.classList.contains('on')) renderBanks(); }
+
+function renderBanks(){
+  const v=$('#view-banks');
+  v.innerHTML='';
+  /* 导入卡片 */
+  const imp=document.createElement('div'); imp.className='card';
+  imp.innerHTML = `
+    <h3>${ic('upload')} 导入题库</h3>
+    <div class="sub">支持导入两测 / 税务师等 Excel 题库（.xlsx）或 CSV。按表头名自动识别列（题型/题干/选项A-F/答案/解析/所属题库/条线），自动跳过坏行并整理文本格式。</div>
+    <div class="dropzone" id="dz">
+      <div class="big">点击选择或拖拽题库文件到此处</div>
+      <div>可多选 · 支持 .xlsx / .csv / .tsv · 数据只存在本机浏览器</div>
+    </div>
+    <input type="file" id="fileInput" multiple accept=".xlsx,.csv,.tsv" style="display:none">
+    <div class="row" style="margin-top:10px">
+      <button class="btn sm" id="wImpBtn">${ic('upload')} 导入题目 JSON（外部 AI 生成）</button>
+      <button class="btn sm" id="csvTmplBtn">${ic('download')} 下载导入模板（CSV）</button>
+      <span class="small muted">JSON 配合「设置 → 外部出题提示词」使用；CSV 模板用 Excel/WPS 填好后直接拖入上方导入框</span>
+    </div>
+    <div id="wImpBox" style="display:none"></div>
+    <div id="importPreview"></div>
+  `;
+  v.appendChild(imp);
+  /* 题目检索与编辑卡：置于已入库题库列表上方（检索修正后再管理列表，动线更顺） */
+  v.insertAdjacentHTML('beforeend', renderQFindCard());
+  /* 已入库题库列表卡片（列表管理：▲▼排序 / 快捷排序 / 改名 / 删除；条线下拉呈现） */
+  if(BANKS.length){
+    const offN=BANKS.filter(b=>!bankOn(b)).length;
+    const tbl=document.createElement('div'); tbl.className='card';
+    tbl.innerHTML = `
+    <h3>${ic('folder')} 已入库题库 <span class="tag">${BANKS.length} 个题库${offN?`（停用 ${offN}）`:''} · 共 ${BANKS.reduce((n,b)=>n+b.questions.length,0)} 题</span>
+      <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
+        <button class="btn sm" data-bkexpall title="全部题库打包导出为一个 JSON 分享包（设置 → 导入数据 可增量合并恢复，保留分库）">${ic('download')} 导出全部</button>
+        <button class="btn sm" data-bksort="createdAt" title="按导入时间从新到旧">按时间</button>
+        <button class="btn sm" data-bksort="count" title="按题量从多到少">按题量</button>
+        <button class="btn sm" data-bksort="name" title="按名称排序">按名称</button>
+      </span></h3>
+    <div style="overflow-x:auto"><table class="tb" style="min-width:620px"><thead><tr><th style="width:46px" title="按住手柄上下拖动调整顺序">排序</th><th style="width:56px" title="停用后该库退出练习：不出题、错题本/收藏暂不含该库；数据保留，随时可重新开启">启用</th><th>题库</th><th>题量</th><th>题型分布</th><th>条线</th><th>练习进度</th><th></th></tr></thead><tbody>
+      ${BANKS.map(b=>{
+        const on=bankOn(b);
+        const c={single:0,multi:0,judge:0}; b.questions.forEach(q=>c[q.type]++);
+        const lineCnt={}; b.questions.forEach(q=>{ if(q.line) lineCnt[q.line]=(lineCnt[q.line]||0)+1; });
+        const lines=Object.keys(lineCnt);   /* 按题目出现顺序（通常即章节/来源顺序） */
+        const practiced=b.questions.reduce((n,q)=>n+(QSTAT[q.uid]?1:0),0);
+        const pct=b.questions.length?Math.round(practiced/b.questions.length*100):0;
+        return `<tr data-bkid="${esc(b.id)}"${on?'':' class="bkoff"'}>
+          <td><span class="bkdrag" data-bkdrag="${esc(b.id)}" title="按住上下拖动调整顺序">${ic('grip-vertical')}</span></td>
+          <td><button class="bksw${on?' on':''}" data-bktoggle="${esc(b.id)}" role="switch" aria-checked="${on}" aria-label="${on?'停用':'启用'}题库 ${esc(b.name)}" title="${on?'停用：出题/错题本/收藏暂不包含该库，数据保留':'已停用：点击重新启用'}"></button></td>
+          <td><div data-bkname="${esc(b.id)}" style="display:flex;gap:6px;align-items:center;min-width:0"><b style="overflow-wrap:anywhere">${esc(b.name)}</b>
+            ${on?'':'<span class="tag">已停用</span>'}
+            <button class="btn sm" data-bkrename="${esc(b.id)}" title="修改题库名称">${ic('pencil')}</button></div>
+            <div class="muted small">${fmtT(b.createdAt)} 导入</div></td>
+          <td>${b.questions.length}</td><td class="small">单选 ${c.single} · 多选 ${c.multi} · 判断 ${c.judge}</td>
+          <td class="small">${lines.length?`<select data-bklines="${esc(b.id)}" title="该库全部条线，点开查看" style="max-width:220px"><option>共 ${lines.length} 条线</option>${lines.map(l=>`<option>${esc(l)}（${lineCnt[l]} 题）</option>`).join('')}</select>`:'—'}</td>
+          <td class="small" style="min-width:130px"><div class="bar" style="max-width:140px;height:6px"><i style="width:${pct}%"></i></div><div class="muted" style="margin-top:2px">已练 ${practiced} · 未练 ${b.questions.length-practiced}（${pct}%）</div></td>
+          <td style="white-space:nowrap"><button class="btn sm" data-bkexp="${esc(b.id)}" title="导出该题库为 CSV（列与导入模板一致，可直接拖回导入框）">${ic('download')}</button>
+            <button class="btn sm danger" data-delbank="${esc(b.id)}">删除</button></td></tr>`;}).join('')}
+    </tbody></table></div>
+    <div class="small muted" style="margin-top:8px">按住行首 ⠿ 手柄<b>上下拖动</b>调整题库顺序（手机长按手柄拖动即可；练习页的题库下拉等按此顺序显示）；「按时间/按题量/按名称」一键排序；点 ✏ 修改题库名称；行尾 ⬇ 导出该库为 CSV（可直接拖回导入框，或用 Excel/WPS 编辑），「导出全部」打包为 JSON 分享包；点<b>启用开关</b>可临时停用题库——停用后不出题、错题本/收藏/看板暂不包含该库，练习记录与数据保留，重新开启自动恢复；删除题库会保留练习记录，但题目将无法再练习；导入同名题库自动合并去重（同名库处于停用状态时合并入其原库，保持停用）。</div>
+  `;
+    v.appendChild(tbl);
+  }
+  bindBanksStatic();
+  bindQFind();
+}
+
+/* ---------------- 题目检索与编辑（修正入库错题） ----------------
+ * 按题干关键词跨库搜索 → 行内展开编辑器（复用 p03 的 qEditPanelHtml/qEditBind）→ 保存后重跑检索。
+ * 与练习页编辑同一套校验/撤销；qid 不变，统计/错题本/收藏自动跟随 */
+let QF_KW='', QF_BANK='';
+function renderQFindCard(){
+  if(!BANKS.length) return '';
+  return `<div class="card" id="qFindCard" style="margin-top:14px">
+    <h3>${ic('pencil')} 题目检索与编辑 <span class="small muted" style="font-weight:400">发现题目有错？搜题干关键词，就地修正</span></h3>
+    <div class="row">
+      <label class="field grow" style="margin-bottom:0"><b>题干关键词</b><input id="qFindIn" placeholder="如：滞纳金 / 十五五 / 增值税…" value="${esc(QF_KW)}"></label>
+      <label class="field" style="min-width:170px;margin-bottom:0"><b>限定题库</b>
+        <select id="qFindBank"><option value="">全部题库</option>${BANKS.map(b=>`<option value="${esc(b.id)}"${QF_BANK===b.id?' selected':''}>${esc(b.name)}</option>`).join('')}</select></label>
+    </div>
+    <div id="qFindOut" style="margin-top:10px">${renderQFindOut()}</div>
+  </div>`;
+}
+function renderQFindOut(){
+  const kw=QF_KW.trim();
+  if(!kw) return '<div class="small muted">输入关键词后自动检索（匹配题干，最多显示 50 条；含已停用题库）。</div>';
+  const k=kw.toLowerCase();
+  let hits=allQuestions(true).filter(q=>String(q.stem||'').toLowerCase().includes(k));   /* 全量含停用库：检索是管理工具 */
+  if(QF_BANK) hits=hits.filter(q=>q.bankId===QF_BANK);
+  if(!hits.length) return `<div class="empty small" style="padding:14px 6px">没有题干包含「${esc(kw)}」的题目${QF_BANK?'（当前限定题库内）':''}。</div>`;
+  return `<div class="small muted" style="margin-bottom:4px">命中 ${hits.length} 条${hits.length>50?'，显示前 50 条（缩小关键词更精准）':''}</div>`
+    +hits.slice(0,50).map(q=>`<div style="padding:8px 2px;border-bottom:1px solid var(--line)">
+      <div style="display:flex;gap:8px;align-items:flex-start">
+        <span class="tag ${q.type==='multi'?'red':q.type==='judge'?'green':'blue'}">${{single:'单选',multi:'多选',judge:'判断'}[q.type]}</span>
+        <span class="tag">${esc(q.bankName||'')}</span>
+        ${q.bankEnabled===false?'<span class="tag">已停用</span>':''}
+        ${q.line?`<span class="tag gold">${esc(q.line)}</span>`:''}
+        <div style="flex:1;min-width:0" class="small">${esc(q.stem.length>90?q.stem.slice(0,90)+'…':q.stem)}</div>
+        <button class="btn sm" data-qfedit="${esc(q.uid)}">${ic('pencil')} 编辑</button>
+      </div>
+      <div data-qfbox="${esc(q.uid)}"></div>
+    </div>`).join('');
+}
+function bindQFind(){
+  const inp=$('#qFindIn'); if(!inp) return;
+  const out=$('#qFindOut');
+  /* 结果区每次重渲染都要重绑行内按钮（innerHTML 替换会丢掉旧处理器） */
+  const refresh=()=>{ out.innerHTML=renderQFindOut(); bindQFindRows(); };
+  inp.oninput=debounce(()=>{ QF_KW=inp.value; refresh(); },300);
+  $('#qFindBank').onchange=e=>{ QF_BANK=e.target.value; refresh(); };
+  bindQFindRows();
+}
+function bindQFindRows(){
+  $$('[data-qfedit]').forEach(b=>b.onclick=()=>{
+    const qid=b.dataset.qfedit, box=document.querySelector(`[data-qfbox="${qid}"]`); if(!box) return;
+    if(box.innerHTML){ box.innerHTML=''; return; }
+    const q=findQ(qid); if(!q){ toast('题目不存在',true); return; }
+    box.innerHTML=qEditPanelHtml(q);
+    qEditBind(box.querySelector('.qeditpanel'), qid, ()=>{ $('#qFindOut').innerHTML=renderQFindOut(); bindQFindRows(); });
+  });
+}
+
+function bindBanksStatic(){
+  const dz=$('#dz'), fi=$('#fileInput');
+  if(dz){
+    dz.onclick=()=>fi.click();
+    dz.ondragover=e=>{e.preventDefault();dz.classList.add('drag');};
+    dz.ondragleave=()=>dz.classList.remove('drag');
+    dz.ondrop=e=>{ e.preventDefault(); dz.classList.remove('drag'); handleFiles([...e.dataTransfer.files]); };
+    fi.onchange=()=>{ handleFiles([...fi.files]); fi.value=''; };
+  }
+  const wi=$('#wImpBtn'); if(wi) wi.onclick=()=>{
+    const box=$('#wImpBox');
+    if(box.dataset.open){ box.dataset.open=''; box.style.display='none'; box.innerHTML=''; return; }
+    box.dataset.open='1'; box.style.display='block';
+    box.innerHTML=importPanelHtml('wimp','支持 questions 数组或直接数组；type/answer 格式见模板说明');
+    bindImportPanel('wimp', IMPORT_TEMPLATES.written.file, IMPORT_TEMPLATES.written.obj, writtenImporter);
+  };
+  const ct=$('#csvTmplBtn'); if(ct) ct.onclick=downloadWrittenTmpl;
+  $$('[data-bksort]').forEach(b=>b.onclick=()=>{
+    const k=b.dataset.bksort;
+    BANKS.sort((x,y)=> k==='count' ? y.questions.length-x.questions.length
+      : k==='name' ? String(x.name).localeCompare(String(y.name),'zh')
+      : (y.createdAt||0)-(x.createdAt||0));
+    saveBanks(); renderBanks();
+  });
+  $$('[data-bkrename]').forEach(b=>b.onclick=()=>bankRenameStart(b.dataset.bkrename));
+  /* 启用开关：saveBanks 内部会触发 renderBanksIfActive（本视图）/renderPracticeIfActive，两侧同步刷新；
+   * 停用库若还留在练习筛选 MS.bank 里，练习页下次渲染会按 bankItems 自动剔除 */
+  $$('[data-bktoggle]').forEach(b=>b.onclick=()=>{
+    const bank=BANKS.find(x=>x.id===b.dataset.bktoggle); if(!bank) return;
+    const toOff=bank.enabled!==false;
+    bank.enabled=toOff?false:true;
+    saveBanks();
+    toast(toOff?'已停用「'+bank.name+'」：出题/错题本/收藏暂不包含该库，数据保留':'已启用「'+bank.name+'」');
+  });
+  $$('[data-bkexp]').forEach(b=>b.onclick=()=>bankExportCsv(BANKS.find(x=>x.id===b.dataset.bkexp)));
+  const ea=$('[data-bkexpall]'); if(ea) ea.onclick=bankExportAllJson;
+  bankDragBind();
+  $$('[data-delbank]').forEach(b=>b.onclick=async()=>{
+    const bank=BANKS.find(x=>x.id===b.dataset.delbank); if(!bank) return;
+    if(!await ecConfirm('确定删除题库「'+bank.name+'」（'+bank.questions.length+' 题）？练习记录会保留，但题目将无法再练习。',{danger:true,okText:'删除'})) return;
+    if(!await snapGuard('删除题库「'+bank.name+'」前')) return;   /* 建不出快照时弹窗让用户决定，点了取消就中止 */
+    const idx=BANKS.indexOf(bank);
+    BANKS=BANKS.filter(x=>x.id!==bank.id); saveBanks(); renderBanks();
+    toastUndo('已删除题库「'+bank.name+'」',()=>{
+      BANKS.splice(Math.min(Math.max(idx,0),BANKS.length),0,bank);
+      saveBanks();
+    });
+  });
+}
+
+/* 题库拖拽排序：按住行首手柄上下拖，松手即保存（Pointer Events，鼠标/触屏同一路径）。
+ * 做法=拖动中只做 DOM 换位（指针落在哪行内、按上/下半区插其前/后），松手按 tbody 行序写回 BANKS。
+ * 监听必须挂 document：insertBefore 移动行会把元素移出文档树，浏览器随之隐式释放手柄上的
+ * 指针捕获——挂手柄上每换一位就断流（"一次只能拖一格"的根源）；换位后补一次捕获保住窗外松手 */
+function bankDragBind(){
+  $$('#view-banks [data-bkdrag]').forEach(h=>{
+    h.onpointerdown=e=>{
+      const tr=h.closest('tr'); if(!tr||!tr.parentNode) return;
+      e.preventDefault();                     /* 防选中文字/防图片拖拽默认行为 */
+      const tbody=tr.parentNode;
+      const rows=()=>[...tbody.querySelectorAll('tr')];
+      let moved=false;
+      tr.classList.add('bkdragging'); document.body.classList.add('bkdragging');
+      try{ h.setPointerCapture(e.pointerId); }catch(_){}
+      const recapture=()=>{ try{ h.setPointerCapture(e.pointerId); }catch(_){} };
+      const move=ev=>{
+        moved=true;
+        if(ev.clientY<70) scrollBy(0,-14);          /* 拖到视口上下缘自动滚屏（长列表） */
+        else if(ev.clientY>innerHeight-70) scrollBy(0,14);
+        for(const row of rows()){
+          if(row===tr) continue;
+          const r=row.getBoundingClientRect();
+          if(ev.clientY<r.top || ev.clientY>r.bottom) continue;   /* 指针不在此行竖直范围内 */
+          if(ev.clientY<r.top+r.height/2){          /* 上半区：插到该行前；下半区：插到该行后 */
+            if(row.previousElementSibling!==tr){ tbody.insertBefore(tr,row); recapture(); }
+          }else if(row.nextElementSibling!==tr){
+            if(row.nextElementSibling) tbody.insertBefore(tr,row.nextElementSibling);
+            else tbody.appendChild(tr);
+            recapture();
+          }
+          break;
+        }
+      };
+      const up=()=>{
+        document.removeEventListener('pointermove',move);
+        document.removeEventListener('pointerup',up);
+        document.removeEventListener('pointercancel',up);
+        tr.classList.remove('bkdragging'); document.body.classList.remove('bkdragging');
+        if(!moved) return;                          /* 原地点按：不写库 */
+        const ids=rows().map(x=>x.dataset.bkid);
+        if(ids.join()!==BANKS.map(b=>b.id).join()){
+          BANKS.sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id));
+          saveBanks(); toast('题库顺序已保存');
+        }
+        renderBanks();
+      };
+      document.addEventListener('pointermove',move);
+      document.addEventListener('pointerup',up);
+      document.addEventListener('pointercancel',up);
+    };
+  });
+}
+
+/* 题库改名：行内编辑，回车/✓ 保存，Esc/×取消；重名拦截（导入同名会合并，重名易误并） */
+function bankRenameStart(id){
+  const b=BANKS.find(x=>x.id===id); if(!b) return;
+  const cell=document.querySelector(`[data-bkname="${id}"]`); if(!cell) return;
+  cell.innerHTML=`<input data-bkin value="${esc(b.name)}" maxlength="60" style="flex:1;min-width:120px" aria-label="题库名称">
+    <button class="btn sm primary" data-bkok title="保存">${ic('check')}</button>
+    <button class="btn sm" data-bkcancel title="取消">${ic('x')}</button>`;
+  const inp=cell.querySelector('[data-bkin]');
+  inp.focus(); inp.select();
+  const save=()=>{
+    const name=inp.value.trim();
+    if(!name){ toast('题库名不能为空',true); return; }
+    if(BANKS.some(x=>x.id!==id&&x.name===name)){ toast('已有同名题库：导入同名会自动合并，改名请用其他名字',true); return; }
+    if(name!==b.name){ b.name=name; saveBanks(); toast('已改名为「'+name+'」'); }
+    renderBanks();
+  };
+  cell.querySelector('[data-bkok]').onclick=save;
+  cell.querySelector('[data-bkcancel]').onclick=()=>renderBanks();
+  inp.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); save(); } if(e.key==='Escape') renderBanks(); };
+}
+
+async function handleFiles(files){
+  if(!files.length) return;
+  const box=$('#importPreview'); box.innerHTML='<div class="small muted" style="padding:10px">'+ic('loader-circle','spin')+' 正在解析 '+files.length+' 个文件…</div>';
+  const results = await importFiles(files);
+  IMPORT_PREVIEW = results;
+  box.innerHTML = results.map((r,i)=>{
+    if(!r.ok) return `<div class="card" style="border-color:var(--bad-line)"><b class="red">${ic('x')} ${esc(r.file)} 解析失败</b><div class="small">${esc(r.error)}</div></div>`;
+    const dist={single:0,multi:0,judge:0}; r.questions.forEach(q=>dist[q.type]++);
+    return `<div class="card" style="margin-top:12px">
+      <h3><span class="green">${ic('check')}</span> ${esc(r.file)} · 工作表「${esc(r.sheetName)}」
+        <span class="tag blue">识别题库：${esc(r.bankName)}</span></h3>
+      <div>共解析出 <b>${r.questions.length}</b> 题
+        <span class="small muted">（单选 ${dist.single} · 多选 ${dist.multi} · 判断 ${dist.judge}）</span>
+        ${r.questions.some(q=>q.diff)?`<span class="tag">识别难度 ${r.questions.filter(q=>q.diff).length} 题</span>`:''}
+        ${r.skipped.length?`<span class="tag gold">跳过 ${r.skipped.length} 行异常数据</span>`:'<span class="tag green">无异常行</span>'}</div>
+      ${r.skipped.length?`<details class="fold"><summary>查看跳过明细</summary><div class="bd small">
+        <div style="overflow-x:auto"><table class="tb"><thead><tr><th>行号</th><th>原因</th><th>内容摘要</th></tr></thead><tbody>
+        ${r.skipped.map(s=>`<tr><td>${s.rn}</td><td>${esc(s.reason)}</td><td class="muted">${esc(s.ex||'')}</td></tr>`).join('')}
+        </tbody></table></div></div></details>`:''}
+      <div style="margin-top:12px"><button class="btn primary" data-commit="${i}">入库（同名题库自动合并去重）</button></div>
+    </div>`;
+  }).join('');
+  $$('[data-commit]').forEach(btn=>btn.onclick=async()=>{
+    const r=IMPORT_PREVIEW[+btn.dataset.commit];
+    if(r.questions.length>=30 && !await snapGuard('入库「'+r.bankName+'」（'+r.questions.length+' 题）前')) return;
+    /* keepView=true：入库不触发 saveBanks 联动重渲（会清掉还没入库的预览卡），全部卡入库完才统一重渲 */
+    const res=commitImport(r, true);
+    toast('已入库：新增 '+res.merged+' 题，「'+r.bankName+'」共 '+res.total+' 题');
+    btn.closest('.card').style.opacity=.55; btn.disabled=true; btn.innerHTML=ic('check')+' 已入库';
+    if([...box.querySelectorAll('[data-commit]')].every(b=>b.disabled)) setTimeout(()=>renderBanks(),600);
+  });
+}
+
+/* ---------------- 笔试题库 CSV 导入模板 ----------------
+ * 表头与导入器列名映射（HEADER_ALIAS）一致；带 BOM 防 Excel 打开中文乱码 */
+const CSV_TMPL_HEAD=['题号','题型','题干','选项A','选项B','选项C','选项D','选项E','选项F','正确答案','解析','所属题库','所属条线','难度'];
+const CSV_TMPL_ROWS=[
+  ['1','单选题','（示例）"六个必须坚持"中不包括下列哪项？','必须坚持人民至上','必须坚持自信自立','必须坚持改革开放','必须坚持胸怀天下','','','C','"六个必须坚持"=人民至上、自信自立、守正创新、问题导向、系统观念、胸怀天下；改革开放不在其列','示例题库','政治理论','中等'],
+  ['2','多选题','（示例）下列属于货物和劳务税类的有？','增值税','消费税','契税','关税','','','ABD','货物和劳务税包括增值税、消费税、车辆购置税、关税；契税属财产和行为税类','示例题库','税法基础','简单'],
+  ['3','判断题','（示例）纳税争议实行复议前置，应先申请行政复议后再诉讼。','','','','','','','正确','对征税行为不服须先缴纳税款或提供担保并申请行政复议，对复议决定不服才能提起诉讼','示例题库','税法基础','困难']
+];
+function csvEsc(v){ v=String(v==null?'':v); return /[",\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }
+function writtenCsvTmplText(){ return '\ufeff'+[CSV_TMPL_HEAD,...CSV_TMPL_ROWS].map(r=>r.map(csvEsc).join(',')).join('\r\n'); }
+function downloadWrittenTmpl(){
+  download('笔试题库导入模板.csv',writtenCsvTmplText(),'text/csv');
+  toast('模板已下载：用 Excel / WPS 填写后保存为 CSV，直接拖进导入框即可');
+}
+
+/* ---------------- 题库导出 ----------------
+ * 单库 CSV：列与导入模板（CSV_TMPL_HEAD / HEADER_ALIAS）完全一致（选项到 F 共六列），导出的文件可直接拖回
+ * 导入框（同名合并、题干去重），也可用 Excel/WPS 编辑后再导入；带 BOM 防 Excel 中文乱码。
+ * 全库 JSON：与「设置 → 导入数据」的加密分享包同一载荷结构（_mode:'share'，vaultPayload('banks')），
+ * 选择该文件增量合并即可整包恢复/分享，按内容指纹去重、保留分库。 */
+const DIFF_TXT={1:'简单',2:'中等',3:'困难'};
+const BK_TYPE_TXT={single:'单选题',multi:'多选题',judge:'判断题'};
+function bankFileName(name){
+  return String(name||'题库').replace(/[\\/:*?"<>|]/g,'_').replace(/\s+/g,' ').trim().slice(0,60)||'题库';
+}
+function bankCsvText(bank){
+  const rows=[CSV_TMPL_HEAD];
+  for(const q of bank.questions){
+    rows.push([q.no||'', BK_TYPE_TXT[q.type]||'', q.stem||'',
+      q.opts[0]||'',q.opts[1]||'',q.opts[2]||'',q.opts[3]||'',q.opts[4]||'',q.opts[5]||'',
+      q.ans||'', q.analysis||'', bank.name, q.line||'', DIFF_TXT[q.diff]||'']);
+  }
+  return '\ufeff'+rows.map(r=>r.map(csvEsc).join(',')).join('\r\n');
+}
+function bankExportCsv(bank){
+  if(!bank) return;
+  if(!bank.questions.length){ toast('「'+bank.name+'」没有题目可导出',true); return; }
+  download('题库-'+bankFileName(bank.name)+'-'+todayStr()+'.csv', bankCsvText(bank), 'text/csv');
+  toast('已导出「'+bank.name+'」（'+bank.questions.length+' 题）：CSV 可直接拖回导入框，也可用 Excel/WPS 编辑');
+}
+function bankSharePayload(){
+  return { _app:'exam-copilot', _v:2, _mode:'share', _exportedAt:new Date().toISOString(),
+    banks:BANKS.map(b=>({ name:b.name, createdAt:b.createdAt, ...(b.enabled===false?{enabled:false}:{}), questions:b.questions })) };
+}
+function bankExportAllJson(){
+  const n=BANKS.reduce((s,b)=>s+b.questions.length,0);
+  if(!n){ toast('没有题库可导出',true); return; }
+  download('exam-copilot-banks-'+todayStr()+'.json', JSON.stringify(bankSharePayload(),null,1), 'application/json');
+  toast('已导出全部题库（'+BANKS.length+' 库 · '+n+' 题）：在「设置 → 导入数据」选择该文件可增量合并恢复');
+}
+
+/* 外部 JSON 题目导入（笔试） */
+function writtenImporter(text){  const arr=parseImportArray(text);
+  if(!arr.length) throw new Error('JSON 中没有题目（需要 questions 数组或直接是数组）');
+  let target=BANKS.find(b=>b.name==='导入题库');
+  if(!target){ target={id:uid(),name:'导入题库',createdAt:Date.now(),questions:[]}; BANKS.push(target); }
+  const existed=new Set(target.questions.map(q=>q.stem));
+  let n=0,skip=0;
+  for(const it of arr){
+    const tRaw=String(it.type||it.题型||'').replace(/\s/g,'');
+    const type=TYPE_MAP[tRaw]||(tRaw==='single'?'single':tRaw==='multi'?'multi':tRaw==='judge'?'judge':null);
+    const stem=normalizeTxt(it.stem||it.题干||'');
+    const opts=(it.options||it.选项||[]).map(x=>normalizeTxt(String(x))).filter(s=>s);
+    const ans=type?normAnswer(type,(it.answer!=null?it.answer:it.答案)):'';
+    const badOpt=type!=='judge'&&ans&&ans.split('').some(L=>!opts[L.charCodeAt(0)-65]);
+    if(!type||!stem||!ans||(type!=='judge'&&opts.length<2)||badOpt){ skip++; continue; }
+    if(existed.has(stem)){ skip++; continue; }
+    existed.add(stem);
+    const diff=normDiff(it.difficulty!=null?it.difficulty:it.难度);
+    target.questions.push({uid:'imp:'+uid(),no:String(target.questions.length+1),type,stem,opts,ans,
+      analysis:normalizeTxt(it.analysis||it.解析||''),bank:'',line:'',...(diff?{diff}:{})});
+    n++;
+  }
+  if(!n) throw new Error('全部 '+skip+' 条无效（题型/题干/答案不完整或重复）');
+  saveBanks(); renderBanks();
+  return {msg:'已导入 '+n+' 题至「导入题库」'+(skip?'，跳过 '+skip+' 条无效或重复':'')};
+}
+</script>

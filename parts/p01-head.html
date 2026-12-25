@@ -1,0 +1,1709 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-style="gongwen">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="备考 Copilot Preview">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#f6f7f9">
+<title>备考 Copilot Preview</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Crect width='120' height='120' rx='28' fill='%231e4e79'/%3E%3Cpath d='M90 60A30 30 0 1 1 60 30' stroke='white' stroke-width='12' stroke-linecap='round'/%3E%3Cpath d='M82 38L46 54L57 63L66 74L82 38Z' fill='%23D98A4E' stroke='%23D98A4E' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script>
+/* 首屏前套主题：读 ec:settings.display.theme（auto 跟随系统/light/dark）与 display.palette（配色主题），
+ * 先挂 data-theme/data-palette 防闪白，并同步 meta theme-color（否则 iPhone 状态栏在首帧仍是浅色）。
+ * 浅色画布基调随配色主题不同（与 CSS 的 :root/[data-palette=…] 保持一致） */
+(function(){ try{
+  var PAL_BG={navy:'#f6f4ef',pine:'#f3f4ef',crimson:'#f6f2ef',amber:'#f6f3ec'};
+  var ST_BG={gongwen:PAL_BG,order:'#f6f7f9',cockpit:'#f4f6f9'};
+  var s=JSON.parse(localStorage.getItem('ecp:settings')||'{}');
+  var d=(s||{}).display||{};
+  var m=d.theme||'auto';
+  var dark=m==='dark'||(m!=='light'&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);
+  if(dark) document.documentElement.setAttribute('data-theme','dark');
+  if(PAL_BG[d.palette]) document.documentElement.setAttribute('data-palette',d.palette);
+  var st=(d.style==='order'||d.style==='cockpit')?d.style:'gongwen';
+  document.documentElement.setAttribute('data-style',st);
+  var meta=document.querySelector('meta[name="theme-color"]');
+  var lb=st==='order'?ST_BG.order:st==='cockpit'?ST_BG.cockpit:(PAL_BG[d.palette]||PAL_BG.navy);
+  if(meta) meta.setAttribute('content',dark?'#13141b':lb);
+}catch(e){} })();
+</script>
+<style>
+/* ===== 设计令牌：zinc 灰阶 + 蓝色单强调（现代极简 · 浅色） ===== */
+:root{
+  /* 纸面暖灰画布 + 藏青主色（公文信笺方向，2026-12-22 用户拍板三方向融合） */
+  --bg:#f6f4ef; --card:#ffffff; --ink:#1c2026; --muted:#6f6b62; --line:#e6e2d8; --line2:#d5d0c3;
+  --primary:#1e4e79; --primary-weak:#edf3f9;
+  --accent:#1e4e79; --accent-weak:#edf3f9;
+  --ok:#15803d; --ok-weak:#f0fdf4; --ok-line:#bbf7d0;
+  --bad:#dc2626; --bad-weak:#fef2f2; --bad-line:#fecaca;
+  --gold:#8f5d06; --gold-weak:#fefce8; --gold-line:#fde68a;
+  --radius:14px; --radius-s:10px;
+  --shadow:0 1px 2px rgba(28,32,38,.05); --shadow-md:0 6px 24px rgba(28,32,38,.09);
+  /* 语义灰阶与图表色（深色主题在下方 [data-theme=dark] 整套覆盖） */
+  --hover:#f1efe8; --soft:#faf9f5; --faint:#a5a099; --ink2:#3d4148; --track:#eceae3;
+  --primary-h:#173d61; --gold2:#ca8a04; --gold-soft:#fffbeb; --blue-line:#c3d5e8;
+  --sel:#d7e4f1; --ring:rgba(30,78,121,.14);
+  --serif:"Songti SC","STSong","SimSun",serif;
+  /* 界面风格维度（data-style：gongwen公文信笺默认/order秩序台/cockpit备考驾驶舱）：
+   * 公文用宋体系标题与题干，秩序台/驾驶舱切系统黑体（applyTheme 挂 style，早期脚本同步） */
+  --font-display:var(--serif);
+  /* 侧栏卷宗封渐变端色（配色主题可覆盖，见下方 [data-palette=…] 组） */
+  --sb1:#1e4e79; --sb2:#16374f;
+  /* body 用 CSS zoom 缩放（applyZoom），vh 会被 zoom 同倍放大导致放大后出现空白滚动；
+   * --vph 为按 zoom 补偿后的视口高，文档流/sticky 里的 100vh 一律用它（applyZoom 负责更新 --zoom） */
+  --zoom:1; --vph:calc(100vh / var(--zoom));
+  color-scheme:light;
+}
+/* ===== 深色主题（SETTINGS.display.theme: auto/light/dark，head 早期脚本套 data-theme） ===== */
+[data-theme=dark]{
+  /* 深夜蓝调画布：与卡片拉开明度差，避免深色下卡片「隐入黑底」（2026-12-22 应用内浏览器空态复现后调整） */
+  --bg:#13141b; --card:#1e2029; --ink:#e6e6ea; --muted:#9a9aa3; --line:#32343f; --line2:#474956;
+  --hover:#2b2d38; --soft:#252733; --faint:#6b6b75; --ink2:#b9b9c2; --track:#2e303b;
+  --primary:#4a7dab; --primary-h:#6b96c2; --primary-weak:rgba(74,125,171,.18);
+  --accent:#4a7dab; --accent-weak:rgba(74,125,171,.18);
+  --ok:#3ecf8e; --ok-weak:rgba(62,207,142,.13); --ok-line:rgba(62,207,142,.4);
+  --bad:#f47174; --bad-weak:rgba(244,113,116,.13); --bad-line:rgba(244,113,116,.4);
+  --gold:#e2b33c; --gold-weak:rgba(226,179,60,.13); --gold-line:rgba(226,179,60,.4);
+  --gold2:#d9a514; --gold-soft:rgba(226,179,60,.09); --blue-line:rgba(74,125,171,.5);
+  --sel:rgba(74,125,171,.32); --ring:rgba(74,125,171,.30);
+  --shadow:0 1px 2px rgba(0,0,0,.4); --shadow-md:0 6px 24px rgba(0,0,0,.5);
+  color-scheme:dark;
+  /* 组件级深色微调（变量定义，原规则下方用 var() 消费）：toast 深底在深色页面上不可见、黄色划线在深底上吃掉文字 */
+  --toast-bg:#2c2c32; --clipmark-a:.55;
+}
+[data-theme=dark] .clipmark{color:var(--ink);text-shadow:0 1px 2px rgba(0,0,0,.6)}
+/* ===== 配色主题（SETTINGS.display.palette，与明暗 data-theme 正交；navy 为默认无需覆盖块） =====
+ * 每套浅色覆盖：强调色系＋浅色画布基调＋侧栏卷宗封渐变；深色只覆盖强调色（深色灰阶画布全局统一） */
+[data-palette=pine]{
+  --primary:#2e6e5e; --primary-h:#255a4d; --primary-weak:#eaf3f0;
+  --accent:#2e6e5e; --accent-weak:#eaf3f0;
+  --sel:#d5e7e1; --ring:rgba(46,110,94,.14); --blue-line:#bcd9d0;
+}
+[data-palette=crimson]{
+  --primary:#8a3d46; --primary-h:#71323a; --primary-weak:#f6edee;
+  --accent:#8a3d46; --accent-weak:#f6edee;
+  --sel:#ecd6d9; --ring:rgba(138,61,70,.14); --blue-line:#dfbfc4;
+}
+[data-palette=amber]{
+  --primary:#8f6428; --primary-h:#75511f; --primary-weak:#f5efe4;
+  --accent:#8f6428; --accent-weak:#f5efe4;
+  --sel:#ead9bd; --ring:rgba(143,100,40,.15); --blue-line:#dbc49e;
+}
+[data-palette=pine][data-theme=dark]{
+  --primary:#5f9e8d; --primary-h:#7bb4a5; --primary-weak:rgba(95,158,141,.17);
+  --accent:#5f9e8d; --accent-weak:rgba(95,158,141,.17);
+  --sel:rgba(95,158,141,.3); --ring:rgba(95,158,141,.28); --blue-line:rgba(95,158,141,.5);
+}
+[data-palette=crimson][data-theme=dark]{
+  --primary:#a96b74; --primary-h:#c08a93; --primary-weak:rgba(169,107,116,.17);
+  --accent:#a96b74; --accent-weak:rgba(169,107,116,.17);
+  --sel:rgba(169,107,116,.3); --ring:rgba(169,107,116,.28); --blue-line:rgba(169,107,116,.5);
+}
+[data-palette=amber][data-theme=dark]{
+  --primary:#b08b52; --primary-h:#c8a26e; --primary-weak:rgba(176,139,82,.17);
+  --accent:#b08b52; --accent-weak:rgba(176,139,82,.17);
+  --sel:rgba(176,139,82,.3); --ring:rgba(176,139,82,.28); --blue-line:rgba(176,139,82,.5);
+}
+/* 设置页主题配色选择器 */
+.pswatches{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+.psw{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;border:1px solid var(--line2);
+  background:var(--card);color:var(--ink2);font-size:13px;font-family:inherit;cursor:pointer;transition:all .15s}
+.psw i{width:14px;height:14px;border-radius:50%;border:1px solid rgba(0,0,0,.15);flex:0 0 14px}
+.psw:hover{border-color:var(--faint);background:var(--soft)}
+.psw.on{border-color:var(--primary);color:var(--primary);background:var(--primary-weak);font-weight:600}
+[data-theme=dark] .psw i{border-color:rgba(255,255,255,.25)}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;
+  font-size:15px;line-height:1.65}
+a{color:var(--primary)}
+h1,h2,h3,h4{margin:0 0 10px;line-height:1.4}
+/* 卡片标题用宋体系（公文卷宗气质，2026-12-22 方向融合）；图标颜色不变 */
+h3{font-size:17px;font-family:var(--font-display);font-weight:700;letter-spacing:.4px} h4{font-size:15px}
+::selection{background:var(--sel)}
+/* ===== Lucide 图标（symbol 雪碧图见 body 顶部，ISC License） ===== */
+.i{width:1em;height:1em;display:inline-block;vertical-align:-.125em;flex:0 0 auto;
+  stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+h3>svg.i{width:19px;height:19px;color:var(--muted);stroke-width:1.7}
+/* 细滚动条 */
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:var(--line2);border-radius:99px}
+::-webkit-scrollbar-thumb:hover{background:var(--faint)}
+::-webkit-scrollbar-track{background:transparent}
+html{scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+/* ===== 布局骨架：左侧栏 + 自适应多栏 ===== */
+.shell{display:flex;min-height:var(--vph)}
+#sb{width:var(--sbw,216px);flex:0 0 var(--sbw,216px);background:var(--card);border-right:1px solid var(--line);
+  position:sticky;top:0;height:var(--vph);display:flex;flex-direction:column;
+  transition:flex-basis .18s,width .18s;z-index:80}
+/* 边栏拖宽手柄（贴在边栏右缘） */
+.sb-grip{position:absolute;top:0;bottom:0;right:-3px;width:8px;cursor:col-resize;z-index:5;border-radius:4px;touch-action:none}
+.sb-grip:hover,.sb-grip.drag{background:rgba(37,99,235,.22)}
+body.sb-mini .sb-grip,body.sb-off .sb-grip{display:none}
+body.coldrag{cursor:col-resize;user-select:none}
+body.coldrag #sb{transition:none}
+.sb-head{display:flex;align-items:center;gap:9px;padding:14px 12px 10px}
+.sb-head .logo{width:34px;height:34px;border-radius:9px;background:var(--accent);color:#fff;display:flex;
+  align-items:center;justify-content:center;font-size:19px;font-family:serif;font-weight:700;flex:0 0 34px}
+.sb-head .tt{font-size:15.5px;font-weight:700;line-height:1.25;min-width:0}
+.sb-head .tt small{display:block;font-size:10.5px;color:var(--muted);font-weight:400;letter-spacing:.3px}
+#sbToggle{margin-left:auto;flex:0 0 auto;width:28px;height:28px;border:1px solid transparent;border-radius:8px;
+  background:transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0}
+#sbToggle:hover{background:var(--hover);color:var(--ink)}
+#sbToggle .i{width:16px;height:16px}
+/* 图标窄栏态：头部纵向排布，提供「展开」与「完全隐藏」两个按钮，一步直达 */
+#sbHide{display:none;flex:0 0 auto;width:28px;height:28px;border:1px solid transparent;border-radius:8px;
+  background:transparent;color:var(--muted);cursor:pointer;align-items:center;justify-content:center;padding:0}
+#sbHide:hover{background:var(--bad-weak);color:var(--bad)}
+#sbHide .i{width:16px;height:16px}
+body.sb-mini .sb-head{flex-direction:column;align-items:center;gap:6px;padding:14px 0 8px}
+body.sb-mini #sbToggle{margin-left:0}
+body.sb-mini #sbHide{display:inline-flex}
+#nav{display:flex;flex-direction:column;gap:2px;padding:6px 10px;overflow-y:auto;flex:0 0 auto}
+#nav a{display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:10px;color:var(--ink2);
+  font-size:14.5px;cursor:pointer;white-space:nowrap}
+#nav a:hover{background:var(--hover);color:var(--ink)}
+#nav a.on{background:var(--accent-weak);color:var(--accent);font-weight:600}
+#nav a .ic{width:20px;flex:0 0 20px;display:inline-flex;align-items:center;justify-content:center;color:inherit}
+#nav a .ic .i{width:17px;height:17px;stroke-width:1.8}
+.sb-foot{margin-top:auto;padding:10px 12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+#aiChip{font-size:12px;padding:5px 10px;border:1px solid var(--line);border-radius:999px;display:flex;align-items:center;
+  background:var(--card);color:var(--muted);cursor:pointer;white-space:nowrap;overflow:hidden}
+#aiChip.ok{color:var(--ok);border-color:var(--ok-line);background:var(--ok-weak)}
+#aiChip .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--faint);margin-right:6px;flex:0 0 7px}
+#aiChip.ok .dot{background:var(--ok)}
+.sb-brand{display:flex;align-items:center;justify-content:center;gap:7px;font-size:11px;letter-spacing:.1em;color:var(--muted);opacity:.75;user-select:none;white-space:nowrap;overflow:hidden}
+.sb-brand svg{height:15px;width:auto;flex:0 0 auto}
+body.sb-mini .sb-brand span{display:none}
+body.sb-mini .sb-brand{gap:0}
+#sbHamb{position:fixed;top:calc(12px + env(safe-area-inset-top));left:calc(12px + env(safe-area-inset-left));z-index:90;width:38px;height:38px;border-radius:12px;border:1px solid var(--line);
+  background:var(--card);color:var(--ink);cursor:pointer;display:none;align-items:center;justify-content:center;box-shadow:var(--shadow-md)}
+#sbHamb:hover{color:var(--primary);border-color:var(--line2)}
+#sbHamb .i{width:18px;height:18px}
+#sbBackdrop{display:none;position:fixed;inset:0;background:rgba(24,24,27,.32);backdrop-filter:blur(2px);z-index:70}
+/* 边栏三态：sb-full(默认) / sb-mini(图标栏) / sb-off(隐藏) */
+body.sb-mini #sb{width:64px;flex-basis:64px}
+body.sb-mini #nav a{justify-content:center;padding:10px 8px}
+body.sb-mini #nav a .tx,body.sb-mini .sb-head .tt,body.sb-mini #zoomVal,body.sb-mini #aiChipTx{display:none}
+body.sb-mini #zoomCtl{justify-content:center}
+body.sb-mini #aiChip{justify-content:center}
+body.sb-off #sb{display:none}
+body.sb-off #sbHamb{display:flex}
+@media(max-width:899px){
+  body.sb-full #sb,body.sb-mini #sb{position:fixed;left:0;top:0;box-shadow:0 0 44px rgba(24,24,27,.18)}
+  body.sb-full #sb,body.sb-mini #sb{padding-top:env(safe-area-inset-top);padding-left:env(safe-area-inset-left)}
+  body.sb-full #sbBackdrop,body.sb-mini #sbBackdrop{display:block}
+  body.sb-off .wrap{padding-top:60px}
+  .sb-grip{display:none}
+}
+/* ===== 触屏 / iOS 适配：去点击高亮与双击缩放；输入框 16px 防聚焦自动放大 =====
+ * !important 压过 textarea.essay(15px)/.noteta(13.5px) 等更高特异性的小字号声明，
+ * 否则 iPhone 聚焦这些输入框时页面会被强制放大；纯代码编辑框与标签输入保持紧凑字号 */
+html{-webkit-tap-highlight-color:transparent}
+button,.btn,#nav a,.qzctl,.diffbtn,.msel-item{touch-action:manipulation}
+@media (pointer:coarse){
+  input,select,textarea{font-size:16px !important}
+  textarea.essay,textarea.ivans,.noteta{font-size:16px !important}
+  textarea.code{font-size:12.5px !important}
+  .tagin{font-size:16px !important}   /* 低于 16px 聚焦会被 Safari 强制放大且不回弹 */
+}
+/* ===== 布局 ===== */
+/* 底垫：常规页脚留白 24px（zoom 补偿）；固定底部操作栏的空间由窄容器分支的
+   #view-practice padding-bottom（76px/zoom）单独预留，两层底垫叠加会放大后撑出视口 */
+.wrap{flex:1;min-width:0;padding:18px 20px calc(24px / var(--zoom) + env(safe-area-inset-bottom));container-type:inline-size}
+/* 动态多栏：主内容 ≥1340px 三栏 · ≥840px 两栏 · 更窄单栏（按容器宽度自适应，随边栏收放变化） */
+.cols{columns:1;column-gap:14px}
+.cols>*{break-inside:avoid}
+.cols .span{column-span:all}
+@container (min-width:840px){.cols{columns:2}}
+@container (min-width:1340px){.cols{columns:3}}
+.gridx{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+/* ===== 双栏模块布局（题目/作答在左主区，管理/点评在右栏可隐藏） ===== */
+.modbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.modbar h3{margin:0}
+.duo{display:grid;grid-template-columns:minmax(0,1fr) var(--railw,340px);gap:14px;align-items:start;position:relative}
+.duo.rail-off{grid-template-columns:minmax(0,1fr)}
+.duo.rail-off .duo-rail{display:none}
+.duo-main{min-width:0}
+.duo-rail{position:sticky;top:14px;max-height:calc(var(--vph) - 24px);overflow-y:auto;padding:2px 2px 8px;min-width:0}
+/* 右栏拖宽手柄：横跨主区与右栏之间的整条缝隙，贴右栏左缘 */
+.rgrip{position:absolute;top:0;bottom:0;left:calc(100% - var(--railw,340px) - 6px);width:12px;cursor:col-resize;z-index:6;border-radius:6px;touch-action:none}
+.rgrip:hover,.rgrip.drag{background:rgba(37,99,235,.15)}
+.duo.rail-off .rgrip{display:none}
+@container (max-width:839px){
+  .duo{grid-template-columns:1fr}
+  .duo-rail{position:static;max-height:none;overflow:visible}
+  .rgrip{display:none}
+}
+/* 代码/JSON 编辑 */
+textarea.code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Courier New",monospace;
+  font-size:12.5px;line-height:1.6;white-space:pre;overflow-x:auto}
+/* 题目卡吸顶常显 */
+.pinbar{position:sticky;top:12px;z-index:30;box-shadow:var(--shadow-md)}
+/* 给定资料可调高度面板 */
+.matpanel{position:sticky;top:150px;z-index:29;box-shadow:var(--shadow-md)}
+.matpanel h3{margin-bottom:8px}
+.resizer{height:22px;margin-top:6px;border-top:1px solid var(--line);border-radius:6px;cursor:ns-resize;touch-action:none;
+  display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted);user-select:none;gap:5px}
+.resizer:hover{background:var(--primary-weak);color:var(--primary)}
+.view{display:none}
+.view.on{display:block;animation:fadein .18s ease}
+@keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);
+  padding:16px 18px;margin-bottom:14px}
+.card h3{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.card .sub{color:var(--muted);font-size:13px;margin:-6px 0 10px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+@media(max-width:760px){.grid2,.grid3{grid-template-columns:1fr}}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.red{color:var(--bad)}
+.green{color:var(--ok)}
+.gold{color:var(--gold)}
+hr.sep{border:none;border-top:1px solid var(--line);margin:14px 0}
+/* ===== 按钮 ===== */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:8px 15px;border-radius:var(--radius-s);
+  border:1px solid var(--line2);background:var(--card);color:var(--ink);font-size:14px;font-family:inherit;font-weight:500;cursor:pointer;
+  transition:all .15s;user-select:none;text-decoration:none;line-height:1.4}
+.btn .i{width:15px;height:15px;stroke-width:1.9}
+.btn:hover{border-color:var(--faint);background:var(--soft)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+html[data-theme=dark] .btn.primary{color:#10151c}
+.btn.primary:hover{background:var(--primary-h);border-color:var(--primary-h)}
+.btn.accent{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.accent:hover{background:var(--primary-h)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--primary)}
+.btn.ghost:hover{background:var(--primary-weak)}
+.btn.danger{color:var(--bad);border-color:var(--bad-line)}
+.btn.danger:hover{background:var(--bad-weak)}
+.btn.sm{padding:4px 10px;font-size:12.5px;border-radius:8px;gap:5px}
+.btn.sm .i{width:13px;height:13px}
+.btn.lg{padding:12px 26px;font-size:15.5px}
+.btn.busy{position:relative;pointer-events:none;opacity:.7}
+/* ===== 表单 ===== */
+label.field{display:block;margin-bottom:10px;font-size:13.5px;color:var(--ink2)}
+label.field b{display:block;font-weight:600;color:var(--ink);margin-bottom:4px}
+input[type=text],input[type=password],input[type=number],select,textarea{
+  width:100%;max-width:100%;padding:8px 11px;border:1px solid var(--line2);border-radius:var(--radius-s);font-size:14px;font-family:inherit;
+  background:var(--card);color:var(--ink);outline:none;transition:border .15s}
+input:focus,select:focus,textarea:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--ring)}
+/* 原生勾选框跟随主色，避免残留浏览器默认亮蓝（评审 P5） */
+input[type=checkbox],input[type=radio]{accent-color:var(--primary)}
+textarea{resize:vertical;min-height:80px}
+textarea.essay{min-height:420px;line-height:2;font-size:15px;padding:14px 16px}
+textarea.ivans{min-height:150px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+/* max-width:100%：原生 select 的宽度来自最长的那个选项，不封顶时在手机上会把整行撑出屏幕
+ * （错题本「题库」下拉曾宽到 469px，页面可左右晃）；封顶后按容器宽度裁切 */
+.row>*{flex:0 0 auto;max-width:100%}
+.row .grow{flex:1}
+/* 行内同时有表单字段时，按钮补齐 label.field 的 10px 下边距，与选框底边水平对齐 */
+.row:has(label.field)>.btn{margin-bottom:10px}
+/* ===== 标签 ===== */
+.tag{display:inline-flex;align-items:center;gap:4px;padding:2.5px 10px;border-radius:999px;font-size:12px;font-weight:500;
+  background:var(--hover);color:var(--ink2);border:1px solid var(--line);white-space:nowrap}
+.tag .i{width:12px;height:12px;stroke-width:2}
+.tag.blue{background:var(--primary-weak);color:var(--primary);border-color:var(--blue-line)}
+.tag.red{background:var(--bad-weak);color:var(--bad);border-color:var(--bad-line)}
+.tag.green{background:var(--ok-weak);color:var(--ok);border-color:var(--ok-line)}
+.tag.gold{background:var(--gold-weak);color:var(--gold);border-color:var(--gold-line)}
+/* ===== 题目选项 ===== */
+.opts{display:flex;flex-direction:column;gap:9px;margin-top:14px}
+.opt{display:flex;gap:11px;align-items:flex-start;padding:11px 13px;border:1.5px solid var(--line);
+  border-radius:12px;cursor:pointer;background:var(--card);transition:all .12s;font-size:14.5px}
+.opt:hover{border-color:var(--line2);background:var(--soft)}
+.opt .lt{flex:0 0 26px;height:26px;border-radius:50%;border:1.5px solid var(--line2);display:flex;
+  align-items:center;justify-content:center;font-size:13px;font-weight:600;color:var(--muted);margin-top:1px}
+.opt .lt .i{width:14px;height:14px;stroke-width:2.5}
+.opt.sel{border-color:var(--primary);background:var(--primary-weak);box-shadow:inset 0 0 0 1px var(--primary)}
+.opt.sel .lt{border-color:var(--primary);color:#fff;background:var(--primary)}
+.opt.right{border-color:var(--ok);background:var(--ok-weak)}
+.opt.right .lt{border-color:var(--ok);color:#fff;background:var(--ok)}
+.opt.wrong{border-color:var(--bad);background:var(--bad-weak)}
+.opt.wrong .lt{border-color:var(--bad);color:#fff;background:var(--bad)}
+html[data-theme=dark] .opt.sel .lt,html[data-theme=dark] .opt.right .lt,html[data-theme=dark] .opt.wrong .lt{color:#10151c}
+.opt.dead{cursor:default}
+.opt.judge{justify-content:center;font-size:16px;padding:13px}
+/* 练习题卡字号局部缩放：--qfs 挂在题卡上，只作用于题干与选项文本 */
+.qcard .opt{font-size:calc(14.5px*var(--qfs,1))}
+.qcard .opt.judge{font-size:calc(16px*var(--qfs,1))}
+.qstem{font-size:calc(16px*var(--qfs,1));white-space:pre-wrap;line-height:1.8;font-family:var(--font-display);letter-spacing:.2px}
+.qzctl{display:inline-flex;align-items:center;gap:1px;border:1px solid var(--line);border-radius:999px;padding:1px;background:var(--card)}
+.qzctl button{border:none;background:transparent;cursor:pointer;color:var(--muted);padding:3px 7px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center}
+.qzctl button:hover{background:var(--primary-weak);color:var(--primary)}
+.qzctl button .i{width:13px;height:13px}
+.qzctl span{font-size:11px;color:var(--muted);min-width:34px;text-align:center;font-variant-numeric:tabular-nums}
+/* ===== 解析/结果 ===== */
+.analysis{margin-top:14px;padding:13px 15px;border-radius:12px;background:var(--soft);border:1px solid var(--line);
+  font-size:14px;white-space:pre-wrap}
+.analysis b{color:var(--ink)}
+.verdict{margin-top:14px;padding:10px 16px;border-radius:12px;font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px}
+.verdict .i{width:18px;height:18px;stroke-width:2.2}
+.verdict.ok{background:var(--ok-weak);color:var(--ok);border:1px solid var(--ok-line)}
+.verdict.no{background:var(--bad-weak);color:var(--bad);border:1px solid var(--bad-line)}
+/* ===== 题目难度 / 收藏 / 笔记 ===== */
+.diffbtn{display:inline-flex;align-items:center;gap:5px;padding:2.5px 10px;border-radius:999px;font-size:12px;font-weight:500;
+  background:var(--hover);color:var(--muted);border:1px solid var(--line);cursor:pointer;user-select:none;white-space:nowrap;
+  transition:all .15s}
+.diffbtn:hover{border-color:var(--line2);color:var(--ink)}
+.diffbtn .bars{display:inline-flex;gap:2px;align-items:flex-end;height:11px}
+.diffbtn .bars i{width:3.5px;border-radius:1px;background:currentColor;opacity:.22}
+.diffbtn .bars i:nth-child(1){height:5px}
+.diffbtn .bars i:nth-child(2){height:8px}
+.diffbtn .bars i:nth-child(3){height:11px}
+.diffbtn.d1 .bars i:nth-child(-n+1),.diffbtn.d2 .bars i:nth-child(-n+2),.diffbtn.d3 .bars i{opacity:1}
+.diffbtn.d1{color:var(--ok);background:var(--ok-weak);border-color:var(--ok-line)}
+.diffbtn.d2{color:var(--gold);background:var(--gold-weak);border-color:var(--gold-line)}
+.diffbtn.d3{color:var(--bad);background:var(--bad-weak);border-color:var(--bad-line)}
+.favbtn{width:28px;height:28px;border:1px solid var(--line);border-radius:999px;background:var(--card);
+  color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;transition:all .15s}
+.favbtn:hover{border-color:var(--gold-line);color:var(--gold);background:var(--gold-weak)}
+.favbtn .i{width:15px;height:15px}
+.favbtn.on{border-color:var(--gold-line);background:var(--gold-weak);color:var(--gold)}
+.favbtn.on .i{fill:var(--gold)}
+.qtags{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0 2px;color:var(--muted)}
+.qtags>.i{width:13px;height:13px;flex:0 0 13px}
+.qtag{display:inline-flex;align-items:center;gap:3px;padding:2px 5px 2px 10px;border-radius:999px;font-size:12px;
+  background:var(--gold-weak);color:var(--gold);border:1px solid var(--gold-line)}
+.qtag button{border:none;background:transparent;color:inherit;cursor:pointer;display:inline-flex;padding:2px;border-radius:50%;line-height:0}
+.qtag button:hover{color:var(--bad)}
+.qtag button .i{width:11px;height:11px;stroke-width:2.4}
+.tagin{width:110px !important;padding:2.5px 10px !important;font-size:12px;border-radius:999px !important}   /* 触屏字号用顶部 coarse 块的 16px !important */
+/* 解析划线摘录 */
+.clipmark{background:linear-gradient(to top, rgba(250,204,21,var(--clipmark-a,.42)) 40%, transparent 40%);border-radius:2px}
+.clipbtn{position:fixed;z-index:150;display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;
+  border:1px solid var(--gold-line);background:var(--card);color:var(--ink);font-size:12.5px;font-family:inherit;
+  cursor:pointer;box-shadow:var(--shadow-md)}
+.clipbtn:hover{border-color:var(--gold);color:var(--gold)}
+.clipbtn .i{width:13px;height:13px;color:var(--gold)}
+.noteta{min-height:64px !important;font-size:13.5px !important}
+.noteclip{display:flex;gap:6px;align-items:flex-start;padding:7px 10px;border:1px solid var(--gold-line);border-radius:9px;
+  background:var(--gold-soft);font-size:13px;margin-top:6px;line-height:1.55}
+.noteclip>.i{width:13px;height:13px;color:var(--gold);flex:0 0 13px;margin-top:4px;stroke-width:1.8}
+.noteclip .cl-x{border:none;background:transparent;color:var(--faint);cursor:pointer;display:inline-flex;padding:3px;border-radius:50%;line-height:0;flex:0 0 auto}
+.noteclip .cl-x:hover{color:var(--bad)}
+.noteclip .cl-x .i{width:12px;height:12px;stroke-width:2.4}
+/* 题目下方 AI 问答（解析追问） */
+.qa-msgs{max-height:420px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:2px 2px 4px}
+.qa-user{align-self:flex-end;max-width:85%;background:var(--primary);color:#fff;border-radius:14px 14px 3px 14px;
+  padding:7px 12px;font-size:13.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+.qa-ai{align-self:stretch;min-width:0}
+.qa-ai .aiout{font-size:13.5px;padding:10px 13px;line-height:1.6}
+.qa-actions{display:flex;gap:8px;align-items:center;margin-top:5px;flex-wrap:wrap}
+.qa-notebtn{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--gold-line);background:var(--gold-soft);
+  color:var(--ink);border-radius:999px;padding:3px 10px;font-size:12px;font-family:inherit;cursor:pointer}
+.qa-notebtn:hover{border-color:var(--gold);color:var(--gold)}
+.qa-notebtn .i{width:12px;height:12px;color:var(--gold);stroke-width:2}
+.qa-notebtn.done{color:var(--gold);border-color:var(--gold)}
+.qa-notebtn:disabled{opacity:.6;cursor:default}
+.qa-hint{font-size:11.5px;color:var(--muted)}
+.qa-chips{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 0}
+.qa-chip{border:1px solid var(--line2);background:var(--card);border-radius:999px;padding:4px 11px;font-size:12.5px;
+  font-family:inherit;color:var(--ink);cursor:pointer;transition:border .15s}
+.qa-chip:hover{border-color:var(--primary);color:var(--primary)}
+.qa-inrow{display:flex;gap:8px;margin-top:10px}
+.qa-inrow input{flex:1;min-width:0}
+.favrow{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;padding:9px 4px;border-bottom:1px solid var(--line);cursor:pointer;border-radius:8px}
+.favrow:hover{background:var(--soft)}
+/* ===== 多选下拉筛选（题库/条线/题型） ===== */
+.msel{position:relative;min-width:0}
+.msel-btn{width:100%;display:inline-flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:8px 11px;border:1px solid var(--line2);border-radius:var(--radius-s);font-size:14px;font-family:inherit;
+  background:var(--card);color:var(--ink);cursor:pointer;transition:border .15s;text-align:left;line-height:1.4}
+.msel-btn:hover{border-color:var(--faint)}
+.msel.open .msel-btn{border-color:var(--primary);box-shadow:0 0 0 3px var(--ring)}
+.msel-btn>.tx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+.msel-btn .i{width:14px;height:14px;color:var(--muted);flex:0 0 14px;transition:transform .15s}
+.msel.open .msel-btn .i{transform:rotate(180deg)}
+/* 弹层宽度上限按 --zoom 折算（兜底；打开时 p03 的 fitMselPop 按按钮位置现算并覆盖）：body 缩放下 100vw 同倍放大，140% 时弹层右侧超出屏幕（实测约 112px） */
+.msel-pop{display:none;position:absolute;top:calc(100% + 6px);left:0;z-index:60;min-width:100%;width:max-content;max-width:min(320px,calc((100vw - 24px)/var(--zoom,1)));
+  background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-md);
+  padding:6px;max-height:280px;overflow-y:auto}
+.msel.open .msel-pop{display:block}
+.msel-item{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:8px;cursor:pointer;font-size:13.5px;user-select:none}
+.msel-item+.msel-item{margin-top:1px}
+.msel-item:hover,.msel-item.hl{background:var(--hover)}
+.msel-item .cbx{width:16px;height:16px;border:1.5px solid var(--line2);border-radius:4px;display:inline-flex;
+  align-items:center;justify-content:center;flex:0 0 16px;color:#fff;background:var(--card)}
+.msel-item.sel .cbx{background:var(--primary);border-color:var(--primary)}
+.msel-item.sel .cbx .i{width:11px;height:11px;stroke-width:3.2}
+/* ===== 进度条 / 分数条 ===== */
+.bar{height:8px;background:var(--track);border-radius:99px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--primary);border-radius:99px;transition:width .4s}
+.bar i.red{background:var(--bad)} .bar i.gold{background:var(--gold2)} .bar i.green{background:var(--ok)}
+.scoreline{display:flex;align-items:center;gap:10px;margin:6px 0;font-size:13px}
+.scoreline .nm{width:70px;color:var(--muted);flex:0 0 auto}
+.scoreline .bar{flex:1}
+.scoreline .vl{width:60px;text-align:right;font-variant-numeric:tabular-nums}
+/* ===== 表格 ===== */
+table.tb{width:100%;border-collapse:collapse;font-size:13.5px}
+table.tb th,table.tb td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+table.tb th{color:var(--muted);font-weight:600;background:var(--soft);white-space:nowrap}
+/* 题库拖拽排序（手柄按住上下拖，Pointer Events 桌面/触屏通用） */
+.bkdrag{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;color:var(--muted);cursor:grab;touch-action:none;-webkit-tap-highlight-color:transparent}
+.bkdrag:hover{color:var(--ink);background:var(--bg)}
+.bkdrag:active{cursor:grabbing}
+tr.bkdragging td{background:var(--card)}
+tr.bkdragging{opacity:.5;outline:2px dashed var(--line2);outline-offset:-2px}
+body.bkdragging{user-select:none;-webkit-user-select:none}
+body.bkdragging .bkdrag{cursor:grabbing}
+/* 题库启用开关（role=switch 按钮纯 CSS 滑块；停用行整体弱化，开关本身保持清晰便于找回） */
+.bksw{position:relative;width:36px;height:20px;border-radius:999px;border:1px solid var(--line2);background:var(--track);cursor:pointer;padding:0;flex:0 0 auto;transition:background .15s,border-color .15s}
+.bksw::after{content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+.bksw.on{background:var(--ok);border-color:var(--ok)}
+.bksw.on::after{transform:translateX(16px)}
+.bksw:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+tr.bkoff td{opacity:.55}
+tr.bkoff .bksw{opacity:1}
+/* ===== 折叠 ===== */
+details.fold{border:1px solid var(--line);border-radius:12px;background:var(--card);margin-top:10px}
+details.fold>summary{cursor:pointer;padding:10px 14px;font-size:14px;font-weight:600;color:var(--ink2);
+  list-style:none;display:flex;align-items:center;gap:8px;user-select:none}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::before{content:'';width:16px;height:16px;flex:0 0 16px;background:var(--muted);transition:transform .15s;
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center/contain no-repeat;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center/contain no-repeat}
+details.fold[open]>summary::before{transform:rotate(90deg)}
+details.fold .bd{padding:4px 16px 14px;border-top:1px solid var(--line)}
+/* ===== 上传区 ===== */
+.dropzone{border:1.5px dashed var(--line2);border-radius:12px;padding:28px 16px;text-align:center;color:var(--muted);
+  cursor:pointer;transition:all .15s;background:var(--soft)}
+.dropzone:hover,.dropzone.drag{border-color:var(--primary);background:var(--primary-weak);color:var(--primary)}
+.dropzone .big{font-size:15px;color:var(--ink);margin-bottom:4px}
+/* 导入面板（题库导入通用容器） */
+.impbox{border:1.5px dashed var(--line2);border-radius:var(--radius-s);padding:10px 12px;margin-top:8px;background:var(--soft)}
+/* ===== 统计卡片 ===== */
+.stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;box-shadow:var(--shadow)}
+.stat .k{font-size:12.5px;color:var(--muted)}
+.stat .v{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px}
+.stat .v small{font-size:13px;font-weight:400;color:var(--muted)}
+/* ===== toast 队列（最多同屏 3 条，可携带「撤销」等操作按钮） ===== */
+#toasts{position:fixed;left:50%;bottom:calc(34px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:400;
+  display:flex;flex-direction:column-reverse;align-items:center;gap:8px;pointer-events:none;max-width:86vw}
+/* 窄屏练习时底部操作栏在场，toast 抬到栏上方避免遮挡按钮 */
+body:has(#pracBar) #toasts{bottom:calc(88px + env(safe-area-inset-bottom))}
+.ecto{display:flex;align-items:center;gap:9px;background:var(--toast-bg,#18181b);color:#fff;padding:10px 18px;border-radius:999px;
+  font-size:14px;box-shadow:0 8px 30px rgba(24,24,27,.25);opacity:0;transform:translateY(12px);
+  transition:opacity .25s,transform .25s;max-width:86vw}
+.ecto.in{opacity:1;transform:none}
+.ecto.err{background:var(--bad)}
+/* 深色下 --bad 提亮为浅红，白字压上去只有 2.8:1——改深底红字 */
+[data-theme=dark] .ecto.err{background:rgba(244,113,116,.14);color:var(--bad);border:1px solid var(--bad-line)}
+.ecto .i{width:16px;height:16px;flex:0 0 16px}
+.ecto .tx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ecto .act{flex:0 0 auto;pointer-events:auto;border:1px solid rgba(255,255,255,.45);background:transparent;color:#fff;
+  border-radius:999px;padding:3px 12px;font-size:12.5px;font-family:inherit;cursor:pointer}
+.ecto .act:hover{background:rgba(255,255,255,.16)}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;
+  border-radius:50%;animation:sp 1s linear infinite;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.spin.dark{border-color:var(--line2);border-top-color:var(--primary)}
+.i.spin{animation:sp 1s linear infinite}
+/* ===== 模态对话框（替代原生 confirm/prompt，PWA 内不再跳系统弹窗） ===== */
+.ecmodal{position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;padding:20px;
+  background:rgba(24,24,27,.4);backdrop-filter:blur(2px);animation:ecfade .15s ease}
+.ecmodal-box{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow-md);max-width:430px;width:100%;
+  padding:18px 20px 16px;animation:ecpop .18s ease}
+.ecmodal-box.wide{max-width:680px}
+/* 提示词预览块（AI 功能确认弹窗）：等宽感排版 + 可滚动 */
+.ecmodal-box .promptpre{border:1px solid var(--line);border-radius:10px;background:var(--soft);padding:10px 12px;
+  max-height:38vh;overflow-y:auto;font-size:12.5px;line-height:1.7;white-space:pre-wrap;word-break:break-word;margin-top:10px}
+.ecmodal-box h4{margin:0 0 8px;font-size:15.5px}
+.ecmodal-msg{font-size:14px;white-space:pre-wrap;word-break:break-word;max-height:50vh;overflow-y:auto}
+.ecmodal-msg .mut{color:var(--muted);font-size:13px}
+.ecmodal-btns{display:flex;gap:10px;justify-content:flex-end;margin-top:16px}
+.ecmodal-box input[type=text],.ecmodal-box textarea{margin-top:10px}
+@keyframes ecfade{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion: no-preference){@keyframes ecpop{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}}
+@media (prefers-reduced-motion: reduce){.ecmodal-box{animation:none}}
+/* ===== AI 输出区 ===== */
+.aiout{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--card);font-size:14px;overflow:auto}
+.aiout.streaming::after{content:'';display:inline-block;width:8px;height:15px;border-radius:2px;background:var(--primary);
+  vertical-align:-2px;margin-left:2px;animation:blink 1s infinite}
+@keyframes blink{50%{opacity:0}}
+.aiout .md h4{margin:12px 0 6px;font-size:14.5px}
+.aiout .md h5{margin:10px 0 4px;font-size:13px;color:var(--ink2)}
+.aiout .md h5{margin:10px 0 4px;font-size:13px;color:var(--ink2)}
+.aiout .md p{margin:6px 0}
+.aiout .md ul,.aiout .md ol{margin:6px 0;padding-left:22px}
+.aiout .md li{margin:3px 0}
+.aiout .md blockquote{margin:8px 0;padding:6px 12px;border-left:2px solid var(--blue-line);background:var(--soft);color:var(--ink2)}
+/* ===== 锁定参考 ===== */
+.lockbox{border:1.5px dashed var(--line2);background:var(--soft);border-radius:12px;padding:16px;text-align:center;color:var(--muted);font-size:14px}
+/* ===== 空状态 ===== */
+.empty{text-align:center;padding:34px 16px;color:var(--muted)}
+.empty .em{font-size:14px;margin-bottom:8px}
+.empty .em .i{width:38px;height:38px;stroke-width:1.4;color:var(--faint)}
+/* ===== 周选择 ===== */
+.weekbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px}
+.weekbar select{width:auto}
+/* ===== 字号缩放 ===== */
+#zoomCtl{display:flex;align-items:center;gap:1px;border:1px solid var(--line);border-radius:999px;padding:2px;background:var(--card);margin:8px 0}
+#zoomCtl button{border:none;background:transparent;cursor:pointer;color:var(--muted);padding:4px 9px;border-radius:999px;
+  display:inline-flex;align-items:center;justify-content:center}
+#zoomCtl button:hover{background:var(--primary-weak);color:var(--primary)}
+#zoomCtl button .i{width:14px;height:14px}
+/* ===== 侧栏卷宗封：仅公文信笺风格（data-style=gongwen）启用；秩序台/驾驶舱用基础白底侧栏 ===== */
+[data-style=gongwen] #sb{background:linear-gradient(180deg,var(--sb1),var(--sb2));border-right:none}
+[data-style=gongwen] .sb-head .tt{color:#fff}
+[data-style=gongwen] .sb-head .tt small{color:rgba(240,238,230,.6)}
+[data-style=gongwen] .sb-head .logo{background:rgba(255,255,255,.1);border:1.5px solid rgba(240,238,230,.55);color:#fff}
+[data-style=gongwen] #sbToggle,[data-style=gongwen] #sbHide{color:rgba(240,238,230,.75)}
+[data-style=gongwen] #sbToggle:hover{background:rgba(255,255,255,.12);color:#fff}
+[data-style=gongwen] #sbHide:hover{background:rgba(244,113,116,.25);color:#f8a0a3}
+[data-style=gongwen] #nav a{color:rgba(240,238,230,.78)}
+[data-style=gongwen] #nav a:hover{background:rgba(255,255,255,.09);color:#fff}
+[data-style=gongwen] #nav a.on{background:rgba(255,255,255,.13);color:#fff;box-shadow:inset 3px 0 0 var(--gold2)}
+[data-style=gongwen] .sb-foot{border-top:1px solid rgba(255,255,255,.14)}
+[data-style=gongwen] #zoomCtl{border-color:rgba(255,255,255,.32);background:rgba(255,255,255,.14)}
+[data-style=gongwen] #zoomCtl button{color:rgba(240,238,230,.85)}
+[data-style=gongwen] #zoomCtl button:hover{background:rgba(255,255,255,.18);color:#fff}
+[data-style=gongwen] #zoomVal{color:rgba(240,238,230,.88)}
+[data-style=gongwen] #aiChip{border-color:rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:rgba(240,238,230,.85)}
+[data-style=gongwen] #aiChip.ok{color:#a7e3c3;border-color:rgba(62,207,142,.5);background:rgba(62,207,142,.14)}
+[data-style=gongwen] #aiChip .dot{background:rgba(240,238,230,.5)}
+[data-style=gongwen] #aiChip.ok .dot{background:#3ecf8e}
+[data-style=gongwen] .sb-brand{color:rgba(240,238,230,.62)}
+[data-style=gongwen] .sb-grip:hover,[data-style=gongwen] .sb-grip.drag{background:rgba(255,255,255,.3)}
+/* 公文信笺风格下画布基调与卷宗封渐变随配色主题微调（强调色在任何风格下都由 palette 决定）。
+ * 画布基调只管浅色：深色主题的 --bg 由上方 [data-theme=dark] 统一给，而这里的双属性选择器特异性更高，
+ * 漏了 :not([data-theme=dark]) 的话，深色下选松烟青/绛纱/赭陶画布仍是浅色，浅色文字压在上面读不出来（实测） */
+[data-style=gongwen][data-palette=pine]{--sb1:#2c5f52; --sb2:#1f463c}
+[data-style=gongwen][data-palette=crimson]{--sb1:#7e3a44; --sb2:#5f2b33}
+[data-style=gongwen][data-palette=amber]{--sb1:#8a5a2b; --sb2:#6b441f}
+html[data-style=gongwen][data-palette=pine]:not([data-theme=dark]){--bg:#f3f4ef}
+html[data-style=gongwen][data-palette=crimson]:not([data-theme=dark]){--bg:#f6f2ef}
+html[data-style=gongwen][data-palette=amber]:not([data-theme=dark]){--bg:#f6f3ec}
+/* ===== 秩序台风格：冷灰 zinc 画布、无衬线、白底工具栏侧栏，紧凑效率感（灰阶仅浅色生效，深色由 data-theme 统一） ===== */
+html[data-style=order]:not([data-theme=dark]){
+  --bg:#f6f7f9; --ink:#18181b; --muted:#71717a; --line:#e4e4e7; --line2:#d4d4d8;
+  --hover:#f4f4f5; --soft:#fafafa; --faint:#a1a1aa; --ink2:#3f3f46; --track:#ececee;
+}
+[data-style=order]{
+  --font-display:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;
+}
+[data-style=order] h3{letter-spacing:0}
+/* ===== 备考驾驶舱风格：冷灰蓝调画布、无衬线、圆角略收紧，数据组件（only-cockpit）在此风格显示 ===== */
+html[data-style=cockpit]:not([data-theme=dark]){
+  --bg:#f4f6f9; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --line2:#cbd5e1;
+  --hover:#eef2f7; --soft:#f8fafc; --faint:#94a3b8; --ink2:#334155; --track:#e2e8f0;
+  --radius:12px; --radius-s:9px;
+}
+[data-style=cockpit]{
+  --font-display:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;
+}
+[data-style=cockpit] h3{letter-spacing:0}
+[data-style=cockpit] .statstrip .ss b{font-size:23px}
+/* 驾驶舱专属数据组件：默认隐藏，切到驾驶舱风格显示 */
+.only-cockpit{display:none !important}
+[data-style=cockpit] .only-cockpit{display:flex !important}
+/* 进度环（配置页数据条）与对错环（答题右栏）共用样式 */
+.dring{width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:0 0 52px}
+.dring i{width:38px;height:38px;border-radius:50%;background:var(--card);display:flex;align-items:center;justify-content:center;
+  font-style:normal;font-size:12.5px;font-weight:700;color:var(--primary);font-variant-numeric:tabular-nums}
+.dring.sm{width:44px;height:44px;flex-basis:44px}
+.dring.sm i{width:32px;height:32px;font-size:11.5px}
+.ss.ringb{gap:12px;align-items:center;flex-direction:row;cursor:default}
+.ss.ringb .rt{display:flex;flex-direction:column;gap:1px}
+.ss.ringb .rt b{font-size:14px}
+.ss.ringb .rt span{font-size:12px;color:var(--muted)}
+.minidontut{display:flex;align-items:center;gap:12px;margin-top:12px}
+/* ===== 配置表单分组直排：一组一行网格，列宽均分，窄容器自动降列 ===== */
+.frow{display:grid;gap:12px;align-items:end}
+.frow.g4{grid-template-columns:repeat(4,1fr)}
+.frow.act{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
+/* min-width:0：网格项默认不小于内容宽度，窄屏加大字号时多选框的文字会把列撑出屏幕 */
+.frow .field{margin-bottom:0;min-width:0}
+@container (max-width:1023px){.frow.g4{grid-template-columns:repeat(2,1fr)}}
+@container (max-width:639px){.frow.g4{grid-template-columns:1fr}}
+/* 勾选型字段与下拉控件底边对齐 */
+label.field.chk{min-height:0;padding-bottom:9px}
+/* 提示词分组（设置 → AI 提示词）：模块主题小节 */
+.psgroup{margin:16px 0 4px}
+.psg-title{display:flex;align-items:center;gap:8px;font-family:var(--font-display);font-weight:700;font-size:14.5px;
+  color:var(--ink2);margin:0 0 8px;padding-bottom:6px;border-bottom:1px dashed var(--line)}
+/* 导航到期角标（备考驾驶舱方向）：错题本项上的今日到期数，金底小徽标 */
+#nav a .navdue{margin-left:auto;font-size:11px;line-height:1;padding:3px 7px;border-radius:999px;
+  background:var(--gold-weak);border:1px solid var(--gold-line);color:var(--gold);font-weight:600;
+  font-variant-numeric:tabular-nums}
+/* 硬编码金只在公文信笺的藏青卷宗封上成立；其余风格侧栏是白底，令牌金才够对比 */
+[data-style=gongwen] #nav a .navdue{background:rgba(226,179,60,.18);border-color:rgba(226,179,60,.45);color:#e2b33c}
+body.sb-mini #nav a .navdue{position:absolute;top:2px;right:6px;margin:0;padding:2px 5px;font-size:10px}
+body.sb-mini #nav a{position:relative}
+/* ===== 首屏数据条（练习配置页顶部：到期主线可见，点击直达对应出题筛选） ===== */
+.statstrip{display:flex;gap:10px;margin:2px 0 16px;flex-wrap:wrap}
+.statstrip .ss{flex:1;min-width:118px;background:var(--soft);border:1px solid var(--line);border-radius:12px;
+  padding:10px 14px 9px;display:flex;flex-direction:column;gap:1px;cursor:pointer;text-align:left;
+  transition:border .15s,background .15s;font-family:inherit}
+.statstrip .ss:hover{border-color:var(--line2);background:var(--hover)}
+.statstrip .ss b{font-size:20px;font-weight:700;line-height:1.25;color:var(--ink);font-variant-numeric:tabular-nums}
+.statstrip .ss span{font-size:12px;color:var(--muted)}
+.statstrip .ss.due{background:var(--gold-soft);border-color:var(--gold-line)}
+.statstrip .ss.due b{color:var(--gold)}
+.statstrip .ss.blue b{color:var(--primary)}
+.statstrip .ss[disabled]{cursor:default;opacity:.55}
+/* ===== 渐进披露说明折叠：默认收起一行，点开看完整规则 ===== */
+details.hintfold{margin-top:8px;font-size:12.5px}
+details.hintfold summary{cursor:pointer;user-select:none;display:inline-flex;align-items:center;gap:5px;
+  list-style:none;color:var(--muted);font-size:12.5px}
+details.hintfold summary::-webkit-details-marker{display:none}
+details.hintfold summary::before{content:"›";display:inline-block;transition:transform .15s;color:var(--faint)}
+details.hintfold[open] summary::before{transform:rotate(90deg)}
+details.hintfold summary:hover{color:var(--ink2)}
+details.hintfold .hfbody{margin-top:6px;padding:10px 12px;background:var(--soft);border:1px solid var(--line);
+  border-radius:10px;line-height:1.75;color:var(--muted)}
+details.hintfold .hfbody b{color:var(--ink2)}
+/* 统计 KPI 空值引导态：不留「—」坏表观感 */
+.na{color:var(--muted);font-size:13px;font-weight:400}
+#zoomCtl span{font-size:11.5px;color:var(--muted);min-width:40px;text-align:center;font-variant-numeric:tabular-nums}
+/* ===== 题目导航 ===== */
+.qnav{display:grid;grid-template-columns:repeat(auto-fill,minmax(34px,1fr));gap:6px;margin-bottom:10px}
+.qnav a{min-width:32px;height:32px;padding:0 6px;display:flex;align-items:center;justify-content:center;border-radius:9px;
+  border:1px solid var(--line);background:var(--card);color:var(--muted);font-size:13px;cursor:pointer;user-select:none}
+.qnav a:hover{border-color:var(--line2)}
+.qnav a.qgap{border-style:dashed;background:transparent;color:var(--faint)}
+.qnav a.ok{background:var(--ok-weak);border-color:var(--ok-line);color:var(--ok)}
+.qnav a.no{background:var(--bad-weak);border-color:var(--bad-line);color:var(--bad)}
+.qnav a.cur{outline:2px solid var(--primary);outline-offset:1px;font-weight:700;color:var(--primary)}
+/* 键盘提示减重：去底色边框、整体退灰，让位给题目内容 */
+.keyhint{display:flex;gap:16px;flex-wrap:wrap;padding:6px 2px 0;border-radius:9px;background:transparent;border:none;
+  font-size:12px;color:var(--muted);margin-top:14px}
+.keyhint b{color:var(--ink2);font-weight:600}
+/* ===== 模拟考 ===== */
+.qnav a.ans{background:var(--primary-weak);border-color:var(--blue-line);color:var(--primary)}
+.mockclock{font-size:32px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:1px;line-height:1.2}
+.mockclock.gold{color:var(--gold)}
+.mockclock.red{color:var(--bad)}
+.mqmat{white-space:pre-wrap;font-size:14px;line-height:1.9;background:var(--soft);border:1px solid var(--line);
+  border-radius:10px;padding:12px 14px;max-height:340px;overflow-y:auto}
+/* ===== 长页面锚点导航（设置/统计顶部吸顶 chips） ===== */
+.chipnav{position:sticky;top:12px;z-index:40;display:flex;gap:2px;flex-wrap:wrap;align-items:center;
+  padding:6px 8px;margin-bottom:12px;background:var(--card);border:1px solid var(--line);
+  border-radius:999px;box-shadow:var(--shadow)}
+.chipnav a{padding:4px 12px;border-radius:999px;font-size:12.5px;color:var(--ink2);cursor:pointer;white-space:nowrap;user-select:none}
+.chipnav a:hover{background:var(--primary-weak);color:var(--primary)}
+.chipnav a.on{background:var(--primary);color:#fff;font-weight:600}
+/* 设置页 tab 化：板块去卡片化直接铺在页面上（标题升为页级+分隔线），限宽居中保证阅读节奏 */
+#view-settings .setpages{max-width:1000px}
+.setpage{padding:6px 2px 48px}
+.setpage > h3{font-size:19px;padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:18px;display:flex;align-items:center;gap:8px}
+.setpage > h3 .i{width:20px;height:20px}
+.setpage > h3 .tag{font-weight:400}
+.chipnav .cv{width:1px;height:14px;background:var(--line);margin:0 2px}
+[id^="set-"],[id^="st-"]{scroll-margin-top:64px}
+/* ===== 素材标签 ===== */
+.mttag{display:inline-flex;align-items:center;padding:2.5px 11px;border-radius:999px;font-size:12px;background:var(--hover);
+  color:var(--ink2);border:1px solid var(--line);cursor:pointer;margin:2px;user-select:none}
+.mttag:hover{border-color:var(--line2)}
+.mttag.sel{background:var(--primary);color:#fff;border-color:var(--primary)}
+.matitem{padding:10px 2px;border-bottom:1px solid var(--line)}
+.matitem .tx{font-size:14px;margin:2px 0}
+/* ===== 键盘焦点可见性（键盘导航时才出现，鼠标点击不触发） ===== */
+a:focus-visible,button:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2.5px solid var(--primary);outline-offset:2px}
+#nav a:focus-visible,.qnav a:focus-visible{border-radius:10px}
+/* ===== 微交互（尊重系统「减弱动态效果」设置） ===== */
+@media (prefers-reduced-motion: no-preference){
+  .verdict{animation:vin .25s ease}
+  .analysis{animation:vin .3s ease}
+}
+@keyframes vin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+/* ===== 移动端练习底部操作栏（窄容器时由 renderQuestion 渲染） ===== */
+#pracBar{position:fixed;left:0;right:0;bottom:0;z-index:85;display:flex;align-items:center;gap:10px;
+  padding:9px 14px calc(9px + env(safe-area-inset-bottom));background:var(--card);
+  border-top:1px solid var(--line);box-shadow:0 -6px 20px rgba(24,24,27,.08)}
+#pracBar .pos{flex:1;text-align:center;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+#pracBar .btn{flex:0 0 auto}
+/* 窄容器时给固定底部操作栏预留：底垫同样做 zoom 补偿（zoom 放大后布局宽度变小会落入本分支） */
+@container (max-width:839px){#view-practice{padding-bottom:calc(76px / var(--zoom))}}
+/* ===== 模拟考移动端悬浮计时（窄容器时显示，答题时始终可见） ===== */
+#mockPill{position:fixed;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:85;
+  align-items:center;gap:8px;padding:7px 16px;border-radius:999px;background:var(--card);
+  border:1px solid var(--line);box-shadow:var(--shadow-md);font-variant-numeric:tabular-nums;font-weight:700;font-size:15px}
+#mockPill .i{width:15px;height:15px;color:var(--muted)}
+/* ===== 触屏目标加大（桌面外观不变） ===== */
+@media (pointer:coarse){
+  .btn.sm{padding:8px 14px}
+  .favbtn{width:36px;height:36px}
+  .favbtn .i{width:17px;height:17px}
+  .qzctl button{padding:8px 10px}
+  .qzctl span{min-width:40px;font-size:12px}
+  .qnav a{min-width:38px;height:38px}
+  .msel-item{padding:11px 12px}
+  .qtag button,.noteclip .cl-x{padding:7px}
+  #sbToggle,#sbHide{width:36px;height:36px}
+  .diffbtn{padding:6px 12px}
+  .qa-chip{padding:8px 13px}
+  .mttag{padding:6px 13px}
+  #zoomCtl button{padding:8px 11px}
+  /* 键盘提示在触屏上无意义只占屏；chip 与题库开关加大到 ≥44px 热区（须放在基础规则之后才覆盖得住） */
+  .keyhint{display:none}
+  .chipnav a{padding:8px 14px}
+  .bksw{width:44px;height:26px}
+  .bksw::after{top:3px;left:3px;width:18px;height:18px}
+  .bksw.on::after{transform:translateX(18px)}
+}
+/* ===== 试卷生成与打印（p03c） =====
+ * 版面用固定浅色（不走主题 token），深色界面下预览即白纸、与打印结果一致 */
+.paper-tb{position:sticky;top:0;z-index:12;display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  max-width:820px;margin:0 auto 10px;padding:8px 0;background:var(--bg)}
+.paper-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.paper-sheet{max-width:820px;margin:0 auto;background:#fff;color:#1a1a1a;border:1px solid var(--line);border-radius:8px;
+  padding:34px 40px;font-size:13.5px;line-height:1.9;box-shadow:var(--shadow-md)}
+.paper-head{text-align:center;border-bottom:2px solid #1a1a1a;padding-bottom:10px;margin-bottom:14px}
+.paper-tt-in{border:none;background:transparent;font:inherit;font-size:21px;font-weight:800;letter-spacing:2px;
+  width:100%;text-align:center;color:#1a1a1a;padding:2px 4px;border-radius:4px}
+.paper-tt-in:hover{background:#f4f4f5}
+.paper-tt-in:focus{outline:2px solid var(--primary);background:#fff}
+.paper-meta{font-size:12.5px;color:#52525b;margin-top:2px}
+.paper-nameline{font-size:13px;margin-top:8px}
+.psec{margin-bottom:16px}
+.psec-tt{font-weight:800;font-size:15px;margin-bottom:8px}
+.pq{break-inside:avoid;margin-bottom:12px}
+.pq .stem{white-space:pre-wrap}
+.popts{margin:2px 0 0 1.5em;display:grid;grid-template-columns:1fr;gap:1px}
+.popt{white-space:pre-wrap}
+.pans-quick{background:#f4f4f5;border-radius:4px;padding:5px 9px;margin-bottom:10px;font-size:12.5px;line-height:1.8}
+.pans-line{margin-bottom:9px;break-inside:avoid}
+.pana{color:#52525b;font-size:12.5px;margin-top:2px;white-space:pre-wrap}
+.pans-inline{background:#f4f4f5;border-radius:4px;padding:4px 9px;margin-top:5px;font-size:12.5px;color:#3f3f46;white-space:pre-wrap}
+.paper-foot{margin-top:20px;padding-top:8px;border-top:1px solid #d4d4d8;text-align:center;font-size:11px;color:#a1a1aa}
+@media (max-width:700px){.paper-sheet{padding:18px 14px}}
+@media print{
+  .paper-tb{display:none !important}
+  .paper-sheet{border:none;border-radius:0;box-shadow:none;max-width:none;padding:0;background:#fff}
+  .paper-tt-in:hover,.paper-tt-in:focus{background:transparent}
+  .pans-quick,.pans-inline{background:none;padding:0}
+}
+/* 打印 */
+@media print{
+  #sb,#sbHamb,#sbBackdrop,.noprint,#pracBar,#mockPill,#toasts,.clipbtn,.keyhint,.rgrip,.sb-grip,.qeditpanel,.ecmodal{display:none !important}
+  .shell{display:block}
+  body{background:#fff}
+  .cols{columns:1 !important}
+  .card{border:none;box-shadow:none;padding:0;break-inside:auto}
+  /* 深色主题下打印：token 重置回浅色，否则白纸印浅字 */
+  [data-theme=dark]{
+    --bg:#fff; --card:#fff; --ink:#18181b; --muted:#71717a; --line:#e4e4e7; --line2:#d4d4d8;
+    --hover:#f4f4f5; --soft:#fafafa; --faint:#a1a1aa; --ink2:#3f3f46; --track:#ececee;
+    --primary:#1e4e79; --primary-weak:#eff6ff; --accent:#1e4e79; --accent-weak:#eff6ff;
+    --ok:#15803d; --ok-weak:#f0fdf4; --ok-line:#bbf7d0;
+    --bad:#dc2626; --bad-weak:#fef2f2; --bad-line:#fecaca;
+    --gold:#8f5d06; --gold-weak:#fefce8; --gold-line:#fde68a;
+    --gold2:#ca8a04; --gold-soft:#fffbeb; --blue-line:#bfdbfe; --sel:#dbeafe; --ring:rgba(30,78,121,.12);
+  }
+}
+</style>
+</head>
+<body>
+<!-- Lucide 图标雪碧图（ISC License · https://lucide.dev） -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="ic-book-open" viewBox="0 0 24 24"><path d="M12 5v16" />
+  <path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z" /></symbol>
+<symbol id="ic-book-x" viewBox="0 0 24 24"><path d="m14.5 7-5 5" />
+  <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" />
+  <path d="m9.5 7 5 5" /></symbol>
+<symbol id="ic-brain" viewBox="0 0 24 24"><path d="M12 18V5" />
+  <path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4" />
+  <path d="M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5" />
+  <path d="M17.997 5.125a4 4 0 0 1 2.526 5.77" />
+  <path d="M18 18a4 4 0 0 0 2-7.464" />
+  <path d="M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517" />
+  <path d="M6 18a4 4 0 0 1-2-7.464" />
+  <path d="M6.003 5.125a4 4 0 0 0-2.526 5.77" /></symbol>
+<symbol id="ic-calendar" viewBox="0 0 24 24"><path d="M8 2v3" />
+  <path d="M16 2v3" />
+  <rect x="3" y="3" width="18" height="18" rx="2" />
+  <path d="M3 9h18" /></symbol>
+<symbol id="ic-chart-column" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16" />
+  <path d="M18 17V9" />
+  <path d="M13 17V5" />
+  <path d="M8 17v-3" /></symbol>
+<symbol id="ic-chart-line" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16" />
+  <path d="m19 9-5 5-4-4-3 3" /></symbol>
+<symbol id="ic-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+<symbol id="ic-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+<symbol id="ic-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></symbol>
+<symbol id="ic-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
+<symbol id="ic-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6" /></symbol>
+<symbol id="ic-circle-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" />
+  <line x1="12" x2="12" y1="8" y2="12" />
+  <line x1="12" x2="12.01" y1="16" y2="16" /></symbol>
+<symbol id="ic-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" />
+  <path d="m9 12 2 2 4-4" /></symbol>
+<symbol id="ic-clapperboard" viewBox="0 0 24 24"><path d="m12.296 3.464 3.02 3.956" />
+  <path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z" />
+  <path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+  <path d="m6.18 5.276 3.1 3.899" /></symbol>
+<symbol id="ic-clipboard-list" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
+  <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+  <path d="M12 11h4" />
+  <path d="M12 16h4" />
+  <path d="M8 11h.01" />
+  <path d="M8 16h.01" /></symbol>
+<symbol id="ic-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
+<symbol id="ic-download" viewBox="0 0 24 24"><path d="M12 15V3" />
+  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+  <path d="m7 10 5 5 5-5" /></symbol>
+<symbol id="ic-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6" />
+  <path d="M10 14 21 3" />
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></symbol>
+<symbol id="ic-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" />
+  <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+  <path d="M10 9H8" />
+  <path d="M16 13H8" />
+  <path d="M16 17H8" /></symbol>
+<symbol id="ic-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></symbol>
+<symbol id="ic-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4" />
+  <path d="M3.34 19a10 10 0 1 1 17.32 0" /></symbol>
+<symbol id="ic-gem" viewBox="0 0 24 24"><path d="M10.5 3 8 9l4 13 4-13-2.5-6" />
+  <path d="M17 3a2 2 0 0 1 1.6.8l3 4a2 2 0 0 1 .013 2.382l-7.99 10.986a2 2 0 0 1-3.247 0l-7.99-10.986A2 2 0 0 1 2.4 7.8l2.998-3.997A2 2 0 0 1 7 3z" />
+  <path d="M2 9h20" /></symbol>
+<symbol id="ic-grip-vertical" viewBox="0 0 24 24"><circle cx="9" cy="12" r="1" />
+  <circle cx="9" cy="5" r="1" />
+  <circle cx="9" cy="19" r="1" />
+  <circle cx="15" cy="12" r="1" />
+  <circle cx="15" cy="5" r="1" />
+  <circle cx="15" cy="19" r="1" /></symbol>
+<symbol id="ic-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+  <path d="M3 3v5h5" />
+  <path d="M12 7v5l4 2" /></symbol>
+<symbol id="ic-highlighter" viewBox="0 0 24 24"><path d="m9 11-6 6v3h9l3-3" />
+  <path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" /></symbol>
+<symbol id="ic-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" />
+  <path d="M12 16v-4" />
+  <path d="M12 8h.01" /></symbol>
+<symbol id="ic-key-round" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></symbol>
+<symbol id="ic-layout-grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1" />
+  <rect width="7" height="7" x="14" y="3" rx="1" />
+  <rect width="7" height="7" x="14" y="14" rx="1" />
+  <rect width="7" height="7" x="3" y="14" rx="1" /></symbol>
+<symbol id="ic-loader-circle" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></symbol>
+<symbol id="ic-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+  <path d="M7 11V7a5 5 0 0 1 10 0v4" /></symbol>
+<symbol id="ic-megaphone" viewBox="0 0 24 24"><path d="M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" />
+  <path d="M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14" />
+  <path d="M8 6v8" /></symbol>
+<symbol id="ic-menu" viewBox="0 0 24 24"><path d="M4 5h16" />
+  <path d="M4 12h16" />
+  <path d="M4 19h16" /></symbol>
+<symbol id="ic-message-square" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /></symbol>
+<symbol id="ic-mic" viewBox="0 0 24 24"><path d="M12 19v3" />
+  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+  <rect x="9" y="2" width="6" height="13" rx="3" /></symbol>
+<symbol id="ic-notebook" viewBox="0 0 24 24"><path d="M2 6h4" />
+  <path d="M2 10h4" />
+  <path d="M2 14h4" />
+  <path d="M2 18h4" />
+  <rect width="16" height="20" x="4" y="2" rx="2" />
+  <path d="M16 2v20" /></symbol>
+<symbol id="ic-notebook-pen" viewBox="0 0 24 24"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4" />
+  <path d="M2 6h4" />
+  <path d="M2 10h4" />
+  <path d="M2 14h4" />
+  <path d="M2 18h4" />
+  <path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z" /></symbol>
+<symbol id="ic-panel-left-close" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" />
+  <path d="M9 3v18" />
+  <path d="m16 15-3-3 3-3" /></symbol>
+<symbol id="ic-panel-left-open" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" />
+  <path d="M9 3v18" />
+  <path d="m14 9 3 3-3 3" /></symbol>
+<symbol id="ic-panel-right-close" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" />
+  <path d="M15 3v18" />
+  <path d="m8 9 3 3-3 3" /></symbol>
+<symbol id="ic-panel-right-open" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" />
+  <path d="M15 3v18" />
+  <path d="m10 15-3-3 3-3" /></symbol>
+<symbol id="ic-party-popper" viewBox="0 0 24 24"><path d="M5.8 11.3 2 22l10.7-3.79" />
+  <path d="M4 3h.01" />
+  <path d="M22 8h.01" />
+  <path d="M15 2h.01" />
+  <path d="M22 20h.01" />
+  <path d="m22 2-2.24.75a2.9 2.9 0 0 0-1.96 3.12c.1.86-.57 1.63-1.45 1.63h-.38c-.86 0-1.6.6-1.76 1.44L14 10" />
+  <path d="m22 13-.82-.33c-.86-.34-1.82.2-1.98 1.11c-.11.7-.72 1.22-1.43 1.22H17" />
+  <path d="m11 2 .33.82c.34.86-.2 1.82-1.11 1.98C9.52 4.9 9 5.52 9 6.23V7" />
+  <path d="M11 13c1.93 1.93 2.83 4.17 2 5-.83.83-3.07-.07-5-2-1.93-1.93-2.83-4.17-2-5 .83-.83 3.07.07 5 2Z" /></symbol>
+<symbol id="ic-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1" />
+  <rect x="5" y="3" width="5" height="18" rx="1" /></symbol>
+<symbol id="ic-pen-line" viewBox="0 0 24 24"><path d="M13 21h8" />
+  <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /></symbol>
+<symbol id="ic-pen-tool" viewBox="0 0 24 24"><path d="M15.707 21.293a1 1 0 0 1-1.414 0l-1.586-1.586a1 1 0 0 1 0-1.414l5.586-5.586a1 1 0 0 1 1.414 0l1.586 1.586a1 1 0 0 1 0 1.414z" />
+  <path d="m18 13-1.375-6.874a1 1 0 0 0-.746-.776L3.235 2.028a1 1 0 0 0-1.207 1.207L5.35 15.879a1 1 0 0 0 .776.746L13 18" />
+  <path d="m2.3 2.3 7.286 7.286" />
+  <circle cx="11" cy="11" r="2" /></symbol>
+<symbol id="ic-pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+  <path d="m15 5 4 4" /></symbol>
+<symbol id="ic-pin" viewBox="0 0 24 24"><path d="M12 17v5" />
+  <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></symbol>
+<symbol id="ic-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol>
+<symbol id="ic-plus" viewBox="0 0 24 24"><path d="M5 12h14" />
+  <path d="M12 5v14" /></symbol>
+<symbol id="ic-printer" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9" />
+  <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+  <rect x="6" y="14" width="12" height="8" rx="1" /></symbol>
+<symbol id="ic-receipt" viewBox="0 0 24 24"><path d="M12 17V7" />
+  <path d="M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8" />
+  <path d="M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z" /></symbol>
+<symbol id="ic-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+  <path d="M3 3v5h5" /></symbol>
+<symbol id="ic-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
+  <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" />
+  <path d="M7 3v4a1 1 0 0 0 1 1h7" /></symbol>
+<symbol id="ic-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" />
+  <circle cx="11" cy="11" r="8" /></symbol>
+<symbol id="ic-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
+  <circle cx="12" cy="12" r="3" /></symbol>
+<symbol id="ic-sliders-horizontal" viewBox="0 0 24 24"><path d="M10 5H3" />
+  <path d="M12 19H3" />
+  <path d="M14 3v4" />
+  <path d="M16 17v4" />
+  <path d="M21 12h-9" />
+  <path d="M21 19h-5" />
+  <path d="M21 5h-7" />
+  <path d="M8 10v4" />
+  <path d="M8 12H3" /></symbol>
+<symbol id="ic-sparkles" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" />
+  <path d="M20 2v4" />
+  <path d="M22 4h-4" />
+  <circle cx="4" cy="20" r="2" /></symbol>
+<symbol id="ic-star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></symbol>
+<symbol id="ic-sticky-note" viewBox="0 0 24 24"><path d="M21 9a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2z" />
+  <path d="M15 3v5a1 1 0 0 0 1 1h5" /></symbol>
+<symbol id="ic-tags" viewBox="0 0 24 24"><path d="M13.172 2a2 2 0 0 1 1.414.586l6.71 6.71a2.4 2.4 0 0 1 0 3.408l-4.592 4.592a2.4 2.4 0 0 1-3.408 0l-6.71-6.71A2 2 0 0 1 6 9.172V3a1 1 0 0 1 1-1z" />
+  <path d="M2 7v6.172a2 2 0 0 0 .586 1.414l6.71 6.71a2.4 2.4 0 0 0 3.191.193" />
+  <circle cx="10.5" cy="6.5" r=".5" fill="currentColor" /></symbol>
+<symbol id="ic-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" />
+  <circle cx="12" cy="12" r="6" />
+  <circle cx="12" cy="12" r="2" /></symbol>
+<symbol id="ic-timer" viewBox="0 0 24 24"><line x1="10" x2="14" y1="2" y2="2" />
+  <line x1="12" x2="15" y1="14" y2="11" />
+  <circle cx="12" cy="14" r="8" /></symbol>
+<symbol id="ic-trash-2" viewBox="0 0 24 24"><path d="M10 11v6" />
+  <path d="M14 11v6" />
+  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+  <path d="M3 6h18" />
+  <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></symbol>
+<symbol id="ic-trending-down" viewBox="0 0 24 24"><path d="M16 17h6v-6" />
+  <path d="m22 17-8.5-8.5-5 5L2 7" /></symbol>
+<symbol id="ic-trophy" viewBox="0 0 24 24"><path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2" />
+  <path d="M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2" />
+  <path d="M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3" />
+  <path d="M4 22h16" />
+  <path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z" />
+  <path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3" /></symbol>
+<symbol id="ic-upload" viewBox="0 0 24 24"><path d="M12 3v12" />
+  <path d="m17 8-5-5-5 5" />
+  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></symbol>
+<symbol id="ic-x" viewBox="0 0 24 24"><path d="M18 6 6 18" />
+  <path d="m6 6 12 12" /></symbol>
+<symbol id="ic-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" />
+  <line x1="21" x2="16.65" y1="21" y2="16.65" />
+  <line x1="11" x2="11" y1="8" y2="14" />
+  <line x1="8" x2="14" y1="11" y2="11" /></symbol>
+<symbol id="ic-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" />
+  <line x1="21" x2="16.65" y1="21" y2="16.65" />
+  <line x1="8" x2="14" y1="11" y2="11" /></symbol>
+</svg>
+<div class="shell">
+  <aside id="sb">
+    <div class="sb-head">
+      <div class="logo" title="观溳AI·制作·分享"><svg viewBox="0 0 120 120" fill="none" aria-hidden="true" style="width:30px;height:30px;display:block"><path d="M90 60A30 30 0 1 1 60 30" stroke="currentColor" stroke-width="12" stroke-linecap="round"/><path d="M82 38L46 54L57 63L66 74L82 38Z" fill="#D98A4E" stroke="#D98A4E" stroke-width="2" stroke-linejoin="round"/></svg></div>
+      <div class="tt">备考 Copilot<small>Preview · 只属于你的考试搭子</small></div>
+      <button id="sbToggle" title="收起为图标栏" aria-label="收起为图标栏"><svg class="i"><use href="#ic-panel-left-close"/></svg></button>
+      <button id="sbHide" title="完全隐藏边栏" aria-label="完全隐藏边栏"><svg class="i"><use href="#ic-x"/></svg></button>
+    </div>
+    <nav id="nav">
+      <a data-v="practice" href="#practice" class="on"><span class="ic"><svg class="i"><use href="#ic-notebook-pen"/></svg></span><span class="tx">客观题练习</span></a>
+      <a data-v="banks" href="#banks"><span class="ic"><svg class="i"><use href="#ic-folder"/></svg></span><span class="tx">题库管理</span></a>
+      <a data-v="wrong" href="#wrong"><span class="ic"><svg class="i"><use href="#ic-book-x"/></svg></span><span class="tx">错题本</span><span class="navdue" id="navDue" hidden></span></a>
+      <a data-v="mock" href="#mock"><span class="ic"><svg class="i"><use href="#ic-clipboard-list"/></svg></span><span class="tx">模拟考试</span></a>
+      <a data-v="essay" href="#essay"><span class="ic"><svg class="i"><use href="#ic-pen-tool"/></svg></span><span class="tx">主观题练习</span></a>
+      <a data-v="materials" href="#materials"><span class="ic"><svg class="i"><use href="#ic-gem"/></svg></span><span class="tx">素材库</span></a>
+      <a data-v="stats" href="#stats"><span class="ic"><svg class="i"><use href="#ic-chart-column"/></svg></span><span class="tx">数据统计</span></a>
+      <a data-v="settings" href="#settings"><span class="ic"><svg class="i"><use href="#ic-settings"/></svg></span><span class="tx">设置</span></a>
+    </nav>
+    <div class="sb-foot">
+      <div id="zoomCtl" title="调整显示大小">
+        <button id="zoomOut" title="缩小字体" aria-label="缩小字体"><svg class="i"><use href="#ic-zoom-out"/></svg></button><span id="zoomVal">100%</span><button id="zoomIn" title="放大字体" aria-label="放大字体"><svg class="i"><use href="#ic-zoom-in"/></svg></button>
+      </div>
+      <div id="aiChip" title="AI 接口配置状态，点击前往设置"><span class="dot"></span><span id="aiChipTx">未配置 AI</span></div>
+      <div class="sb-brand" title="观溳AI·制作·分享"><svg viewBox="46 66 102 88" aria-hidden="true"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M91 73L73 73C57 73 53 77 53 93L53 111" stroke="currentColor" stroke-width="7.5"/><path d="M141 121L141 131C141 145 135 149 119 149L91 149" stroke="currentColor" stroke-width="7.5"/><path d="M51 133C65 123 79 135 95 125C113 113 143 103 143 87C143 71 115 71 111 87C108 97 121 101 127 94" stroke="#D98A4E" stroke-width="7"/></g></svg><span>观溳AI·制作·分享</span></div>
+    </div>
+    <div class="sb-grip" data-colgrip="sb" title="拖动调节边栏宽度"></div>
+  </aside>
+  <div id="sbBackdrop"></div>
+  <button id="sbHamb" title="展开边栏" aria-label="展开边栏"><svg class="i"><use href="#ic-menu"/></svg></button>
+  <main class="wrap" id="mainWrap">
+    <section id="view-practice" class="view on"></section>
+    <section id="view-banks" class="view"></section>
+    <section id="view-wrong" class="view"></section>
+    <section id="view-mock" class="view"></section>
+    <section id="view-essay" class="view"></section>
+    <section id="view-materials" class="view"></section>
+    <section id="view-paper" class="view"></section>
+    <section id="view-stats" class="view"></section>
+    <section id="view-settings" class="view"></section>
+  </main>
+</div>
+<div id="toasts" aria-live="polite"></div>
+<script>
+'use strict';
+/* ================================================================
+ * 备考 Copilot Preview —— 单文件零依赖备考训练工具
+ * 模块：客观题练习 / 题库管理 / 错题本 / 试卷生成与打印 / 模拟考试 / 主观题练习 / 数据统计 / 设置
+ * 数据全部保存在浏览器 localStorage，可导出 JSON 备份
+ * ================================================================ */
+
+/* ---------------- 基础工具 ---------------- */
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+/* 应用版本：与 GitHub Release tag（去掉 v 前缀）保持一致；设置→关于「检查更新」据此比较。
+ * 发版流程：改这里 → python3 build.py → gh release create vX.Y.Z exam-copilot-preview.html */
+const EC_VERSION = '0.1.0';
+/* Lucide 图标（内联 SVG，symbol 定义见 body 顶部雪碧图；改图标先核对 symbol id） */
+const ic = (n,c) => '<svg class="i'+(c?' '+c:'')+'" aria-hidden="true"><use href="#ic-'+n+'"/></svg>';
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
+function fmtT(ts){ const d=new Date(ts); const p=n=>String(n).padStart(2,'0');
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes()); }
+function fmtDur(ms){ const s=Math.round(ms/1000); const m=Math.floor(s/60);
+  return m>0 ? m+' 分 '+(s%60)+' 秒' : s+' 秒'; }
+function isoWeek(d){ const dt=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));
+  const day=dt.getUTCDay()||7; dt.setUTCDate(dt.getUTCDate()+4-day);
+  const y=dt.getUTCFullYear(); const w=Math.ceil((((dt.getTime()-Date.UTC(y,0,1))/86400000)+1)/7);
+  return y+'-W'+String(w).padStart(2,'0'); }
+function todayStr(){ const d=new Date(); const p=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
+function shuffle(arr){ const a=arr.slice(); for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+function debounce(fn,ms){ let t; return function(...args){ clearTimeout(t); t=setTimeout(()=>fn.apply(this,args),ms); }; }
+/* toast 队列：同屏最多 3 条（column-reverse，新条目在上、旧的被挤掉）；
+ * opt={err,dur,action:{label,fn}} 携带操作按钮（如「撤销」），时长按文本长度自适应 */
+function toast(msg,isErr,opt){
+  opt=opt||{}; const err=!!(isErr||opt.err);
+  if(err) console.warn('[toast]',msg);
+  const box=$('#toasts'); if(!box){ console.log('[toast]',msg); return; }
+  while(box.children.length>=3) box.firstElementChild.remove();
+  const el=document.createElement('div');
+  el.className='ecto'+(err?' err':'');
+  el.innerHTML=`${err?ic('circle-alert'):ic('circle-check')}<span class="tx">${esc(msg)}</span>`
+    +(opt.action?`<button class="act" type="button">${esc(opt.action.label||'撤销')}</button>`:'');
+  box.appendChild(el);
+  requestAnimationFrame(()=>el.classList.add('in'));
+  let done=false;
+  const remove=()=>{ if(done) return; done=true; el.classList.remove('in'); setTimeout(()=>el.remove(),260); };
+  const h=setTimeout(remove, opt.dur||(opt.action?5000:Math.min(6000,2400+String(msg).length*45)));
+  const btn=el.querySelector('.act');
+  if(btn) btn.onclick=()=>{ clearTimeout(h); remove();
+    try{ opt.action.fn(); }catch(e){ toast('操作失败：'+e.message,true); } };
+}
+/* 可撤销 toast：删除类操作先执行，时限内可一键回退（undoFn 里恢复数据并刷新相关视图） */
+function toastUndo(msg,undoFn,dur){ toast(msg,false,{action:{label:'撤销',fn:undoFn},dur:dur||5000}); }
+/* 导航「错题本」今日到期角标：练习/错题本渲染时以 fsrsDueStats 口径刷新（>99 显 99+，0 隐藏） */
+function setDueBadge(n){ const b=document.getElementById('navDue'); if(!b) return;
+  if(n>0){ b.textContent=n>99?'99+':String(n); b.hidden=false; } else b.hidden=true; }
+
+/* ============ 模态对话框（ecConfirm / ecPrompt，替代原生 confirm/prompt） ============
+ * ecConfirm(msg,opts)→Promise<boolean>；ecPrompt(msg,value,opts)→Promise<string|null>
+ * Esc/遮罩/取消 = 否或 null；焦点管理：默认聚焦主按钮（danger 聚焦取消），关闭归还焦点，Tab 在弹层内循环 */
+function ecModalOpen(inner,init,cls){
+  return new Promise(res=>{
+    const oldF=document.activeElement;
+    const root=document.createElement('div');
+    root.className='ecmodal';
+    root.innerHTML='<div class="ecmodal-box '+(cls||'')+'" role="dialog" aria-modal="true">'+inner+'</div>';
+    const box=root.querySelector('.ecmodal-box');
+    const close=v=>{ document.removeEventListener('keydown',key,true);
+      root.remove(); if(oldF&&oldF.focus){ try{oldF.focus();}catch(e){} } res(v); };
+    const focusables=()=>[...box.querySelectorAll('button,input,textarea')].filter(el=>!el.disabled);
+    /* Esc 与 Tab 由弹窗消化后 stopPropagation：弹窗在捕获阶段先跑，它关掉自己之后同一次 Esc 还会传到
+     * 底下视图的快捷键处理器（那时 .ecmodal 已不在 DOM，守卫查不到）——卡片复习曾因此跟着退出 */
+    const key=e=>{
+      if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); close(null); }
+      else if(e.key==='Tab'){ const f=focusables(); if(!f.length) return;
+        const i=f.indexOf(document.activeElement);
+        e.preventDefault(); e.stopPropagation(); f[(i+(e.shiftKey?-1:1)+f.length)%f.length].focus(); }
+      else box.dispatchEvent(new CustomEvent('ecmodalkey',{detail:e}));
+    };
+    document.addEventListener('keydown',key,true);
+    root.addEventListener('mousedown',e=>{ if(e.target===root) close(null); });
+    box.addEventListener('click',e=>{
+      if(e.target.closest('[data-mcancel]')) close(false);
+      else if(e.target.closest('[data-mok]')) close(true);
+    });
+    document.body.appendChild(root);
+    if(init) init(box,close);
+    const first=box.querySelector('[data-mfocus]')||box.querySelector('[data-mok]');
+    if(first) setTimeout(()=>first.focus(),0);
+  });
+}
+function ecConfirm(msg,opts){
+  opts=opts||{};
+  const inner=(opts.title?`<h4>${esc(opts.title)}</h4>`:'')
+    +`<div class="ecmodal-msg">${esc(msg)}</div>
+    <div class="ecmodal-btns"><button class="btn" data-mcancel${opts.danger?' data-mfocus':''}>${esc(opts.cancelText||'取消')}</button>
+    <button class="btn ${opts.danger?'danger':'primary'}" data-mok>${esc(opts.okText||'确定')}</button></div>`;
+  return ecModalOpen(inner);
+}
+function ecPrompt(msg,value,opts){
+  opts=opts||{}; value=value==null?'':String(value);
+  const inner=(opts.title?`<h4>${esc(opts.title)}</h4>`:'')
+    +`<div class="ecmodal-msg">${esc(msg)}</div>`
+    +(opts.multiline
+      ?`<textarea data-min data-mfocus rows="5" placeholder="${esc(opts.placeholder||'')}">${esc(value)}</textarea>`
+      :`<input type="text" data-min data-mfocus value="${esc(value)}" placeholder="${esc(opts.placeholder||'')}">`)
+    +`<div class="ecmodal-btns"><button class="btn" data-mcancel>取消</button>
+      <button class="btn primary" data-mok>${esc(opts.okText||'确定')}</button></div>`;
+  return ecModalOpen(inner,(box,close)=>{
+    const inp=box.querySelector('[data-min]');
+    box.addEventListener('ecmodalkey',e=>{ const k=e.detail;
+      if(k.key==='Enter'&&(!opts.multiline||k.ctrlKey||k.metaKey)){ e.preventDefault(); close(inp.value); } });
+  });
+}
+function download(filename,text,mime){ const blob=new Blob([text],{type:(mime||'text/plain')+';charset=utf-8'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=filename;
+  document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},400); }
+/* 导出文件默认不带 AI apiKey：备份、快照一旦发给别人，key 就跟着走了（曾泄露被盗刷）。
+ * 返回清理后的副本、不动原对象；activeId 原样保留——换机恢复后只需在原配置里补填 key */
+function stripKeysDeep(obj){
+  if(Array.isArray(obj)) return obj.map(stripKeysDeep);
+  if(obj && typeof obj==='object'){
+    const o={}; for(const [k,v] of Object.entries(obj)) o[k]=(k==='apiKey')?'':stripKeysDeep(v); return o;
+  }
+  return obj;
+}
+function cnLen(s){ return (String(s||'').match(/[\u4e00-\u9fa5]/g)||[]).length; }
+/* 极简 Markdown 渲染（标题/加粗/列表/引用/段落） */
+function mdToHtml(md){
+  let h=esc(md||'').replace(/\r/g,'');
+  const lines=h.split('\n'); let out=[],list=null;
+  const flush=()=>{ if(list){ out.push('</'+list+'>'); list=null; } };
+  for(let ln of lines){
+    if(/^\s*#{1,4}\s+/.test(ln)){ flush(); const n=Math.min(4,(ln.match(/^#+/)||['##'])[0].length);
+      const tag=n<=2?'h4':'h5';   /* 一二级标题 h4、三四级 h5，层级不再压平 */
+      out.push('<'+tag+'>'+ln.replace(/^\s*#+\s+/,'')+'</'+tag+'>'); }
+    else if(/^\s*[-*•]\s+/.test(ln)){ if(list!=='ul'){flush();out.push('<ul>');list='ul';}
+      out.push('<li>'+ln.replace(/^\s*[-*•]\s+/,'')+'</li>'); }
+    else if(/^\s*\d+[.、)]\s+/.test(ln)){ if(list!=='ol'){flush();out.push('<ol>');list='ol';}
+      out.push('<li>'+ln.replace(/^\s*\d+[.、)]\s+/,'')+'</li>'); }
+    else if(/^\s*>\s?/.test(ln)){ flush(); out.push('<blockquote>'+ln.replace(/^\s*>\s?/,'')+'</blockquote>'); }
+    else if(ln.trim()===''){ flush(); }
+    else { flush(); out.push('<p>'+ln+'</p>'); }
+  }
+  flush();
+  return out.join('').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+}
+
+/* ---------------- 存储层 ---------------- */
+const DB = {
+  read(k,d){ try{ const v=localStorage.getItem('ecp:'+k); return v==null?d:JSON.parse(v); }catch(e){ console.warn('read',k,e); return d; } },
+  /* 写失败（基本只有配额满一种可能）不只是弹一次 toast：各 save* 都不看返回值，一闪而过的提示
+   * 用户必错过，之后改动只活在内存里、刷新即丢——挂出常驻横幅，直到失败过的键全部重写成功才撤。
+   * 失败按键记（Map）：配额临界时常常是大键写不进、小键照样写得进——只记最后一个失败键、
+   * 任一键写成功就撤横幅的话，其余没落盘的改动既没有重试入口，用户还被告知「已恢复可用」（实测） */
+  write(k,v){ try{ localStorage.setItem('ecp:'+k,JSON.stringify(v));
+      if(DB.fail.delete(k)&&!DB.fail.size){ dbErrBarHide(); toast('本地存储已恢复可用'); }
+      return true; }
+    catch(e){ if(!DB.fail.has(k)) toast('本地存储写入失败（空间不足），改动暂存内存，刷新会丢',true);
+      DB.fail.set(k,v); dbErrBarShow(); return false; } },
+  fail:new Map(),
+  keys(){ return Object.keys(localStorage).filter(k=>k.startsWith('ecp:')).map(k=>k.slice(3)); },
+  usage(){ let n=0; for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i);
+    if(k.startsWith('ecp:')) n+=(k.length+(localStorage.getItem(k)||'').length)*2; } return n; }
+};
+/* 写入失败常驻横幅（顶部居中，toast 之上）：重试=把失败过的键逐个重写；清出空间后这些键都写成功了才自动撤横幅 */
+function dbErrBarShow(){
+  let b=document.getElementById('ecSaveErr');
+  if(!b){
+    b=document.createElement('div'); b.id='ecSaveErr';
+    b.style.cssText='position:fixed;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:395;display:flex;align-items:center;gap:10px;max-width:92vw;padding:8px 14px;border-radius:12px;background:var(--bad-weak);border:1px solid var(--bad-line);color:var(--bad);font-size:13px;box-shadow:var(--shadow-md)';
+    b.innerHTML=ic('circle-alert')+'<span>本地存储写入失败（空间不足）：改动只在内存，刷新会丢。请到「设置 → 数据管理」导出备份并清理旧题库。</span>';
+    const btn=document.createElement('button'); btn.className='btn sm'; btn.textContent='重试';
+    btn.onclick=()=>{ if(!DB.fail.size){ dbErrBarHide(); return; } for(const [k,v] of DB.fail) DB.write(k,v); };
+    b.appendChild(btn);
+    document.body.appendChild(b);
+  }
+  b.hidden=false;
+}
+function dbErrBarHide(){ const b=document.getElementById('ecSaveErr'); if(b) b.hidden=true; }
+
+/* 默认 AI 配置预设 */
+const AI_PRESETS = {
+  zhipu:  { name:'智谱 GLM',  baseUrl:'https://open.bigmodel.cn/api/paas/v4', model:'glm-5.3-flash' },
+  deepseek:{ name:'DeepSeek', baseUrl:'https://api.deepseek.com',             model:'deepseek-flash' },
+  custom: { name:'自定义接口', baseUrl:'', model:'' }
+};
+function seedSettings(){
+  return { configs:[ {id:uid(),...AI_PRESETS.zhipu,  apiKey:''},
+                     {id:uid(),...AI_PRESETS.deepseek,apiKey:''} ],
+           activeId:null };
+}
+/* 设置项默认结构：prompts（自定义提示词覆盖）与 display（缩放、主题等显示设置）必须存在。
+ * 凡是重新读入 settings 的地方（启动、整体覆盖导入）都要过这一道：旧备份可能没有这两项，
+ * 设置页模板里的 SETTINGS.display.zoom 会直接抛错，整个设置页打不开 */
+function normalizeSettings(s){
+  s=(s&&typeof s==='object')?s:seedSettings();
+  if(!Array.isArray(s.configs)) s.configs=[];
+  s.prompts=s.prompts||{};
+  s.display=s.display||{};
+  return s;
+}
+let SETTINGS = normalizeSettings(DB.read('settings', null) || seedSettings());
+let BANKS    = DB.read('banks', []);        // [{id,name,createdAt,enabled,questions:[{uid,no,type,stem,opts,ans,analysis,bank,line}]}]
+let WRONG    = DB.read('wrong', {});        // {qid:{bank,type,wc,rc,lastAt,fsrs:FSRS调度卡,grad:已毕业}}
+let LOG      = DB.read('log', []);          // [{at,bank,total,correct,dur}]
+let ATTEMPTS = DB.read('attempts', []);     // {u,bank,ok,at}
+function saveSettings(){ DB.write('settings',SETTINGS); renderAiChip(); }
+function saveBanks(keepView){ QIDX=null; const ok=DB.write('banks',BANKS); if(ok&&!keepView){ renderPracticeIfActive(); renderBanksIfActive(); } }
+function saveWrong(){ DB.write('wrong',WRONG); }
+function saveLog(){ DB.write('log',LOG); }
+function pushAttempt(a){ ATTEMPTS.push(a); if(ATTEMPTS.length>30000) ATTEMPTS=ATTEMPTS.slice(-25000); DB.write('attempts',ATTEMPTS); }
+function activeConfig(){ return SETTINGS.configs.find(c=>c.id===SETTINGS.activeId) || null; }
+/* 题库开关：enabled!==false = 启用（undefined 视为启用，兼容旧数据）。停用库退出练习生态
+ * （出题池/条线选项/错题本/收藏夹/看板聚合），但题目与练习记录原样保留，重新启用自动恢复；
+ * 历史统计与题目检索不受影响（findQ 全量查找、allQuestions(true) 全量聚合） */
+function bankOn(b){ return !!b && b.enabled!==false; }
+/* incOff=true 时含停用库（题目检索等管理场景）；默认只聚合并用题库（出题池/条线选项/计数） */
+function allQuestions(incOff){ const out=[]; for(const b of BANKS){ if(!incOff&&!bankOn(b)) continue;
+  for(const q of b.questions) out.push({...q,bankId:b.id,bankName:b.name,bankEnabled:bankOn(b)}); }
+  return out; }
+/* 题目索引：uid → {q,b}，惰性构建；所有改写题库的路径（saveBanks / vaultRefreshCore）负责置空。
+ * 统计页与错题本曾对每条作答记录线性扫全库（O(作答数×题数)，作答攒到 3 万条上限时单次打开秒级），
+ * 查表后 O(1)。题目对象是本体引用：就地编辑（qEditApply 等）不需要重建索引 */
+let QIDX=null;
+function qIndex(){
+  if(!QIDX){ QIDX=new Map();
+    for(const b of BANKS) for(const q of b.questions) QIDX.set(q.uid,{q,b});
+  }
+  return QIDX;
+}
+/* 全量查找（不过滤开关），附 bankEnabled 供练习向调用方过滤；统计页/AI 分析的历史口径不受开关影响 */
+function findQ(qid){ const e=qIndex().get(qid); return e?{...e.q,bankId:e.b.id,bankName:e.b.name,bankEnabled:bankOn(e.b)}:null; }
+/* 只保留启用题库的错题条目（FSRS 到期计数与出题池同口径，避免「计数有、出题无」） */
+function enabledWrongMap(){ const o={}; for(const [qid,w] of Object.entries(WRONG)){ const q=findQ(qid); if(q&&q.bankEnabled!==false) o[qid]=w; } return o; }
+/* 取题库里的题目本体引用（用于编辑难度等就地修改；改后调 saveBanks） */
+function findQRef(qid){ const e=qIndex().get(qid); return e?e.q:null; }
+/* 题目收藏（打标签）与答题笔记（文字 + 解析划线摘录），按题目 uid 存 */
+let FAVS  = DB.read('favs', {});    // {qid:{tags:[..],at}}
+let NOTES = DB.read('notes', {});   // {qid:{text,clips:[{text,at}],at}}
+function saveFavs(){ DB.write('favs',FAVS); }
+function saveNotes(){ DB.write('notes',NOTES); }
+function allFavTags(){ const s=new Set(); for(const f of Object.values(FAVS)) (f.tags||[]).forEach(t=>t&&s.add(String(t))); return [...s].sort(); }
+
+/* AI 逐项解析（错题强化，按需生成）：{qid:{opts:{<选项原文>:'为什么错'},at}} —— 键用选项原文，规避练习页选项乱序错位 */
+let AIOPT = DB.read('aiOpt', {});
+function saveAiOpt(){ DB.write('aiOpt',AIOPT); }
+
+/* 题目 AI 问答（做题页解析下方的追问窗口，按题目 uid 存）：{qid:{msgs:[{role:'user'|'ai',text,at}],at}} */
+let AIQA = DB.read('aiqa', {});
+function saveAiqa(){ DB.write('aiqa',AIQA); }
+
+/* AI 用量统计（aiChat/测试连接成功请求后记录）：聚合 byDay 保留 60 天、明细留最近 50 条；est=服务商未返回用量、按字符数估算 */
+let AIUSE = DB.read('aiuse', null) || { total:{calls:0,in:0,out:0}, byFeat:{}, byDay:{}, log:[] };
+function saveAiUse(){ DB.write('aiuse',AIUSE); }
+function aiDayKey(d){ d=d||new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function aiFeatLabel(f){ const M={qaChat:'AI 问答',optAnalysis:'逐项解析',variantGen:'AI 变式题',weakAnalysis:'薄弱点分析',targetGen:'定向出题',
+    essayGen:'申论出题',essayRef:'补写范文',essayScore:'申论评分',
+    mockCaseAnalysis:'案例分析·解析',mockCaseRef:'案例分析·参考答案',mockCaseScore:'案例分析·评分',
+    mockEssayAnalysis:'材料作文·解析',mockEssayRef:'材料作文·范文',mockEssayScore:'材料作文·评分',weeklyReport:'备考周报',test:'测试连接'};
+  f=String(f||'other'); return M[f]||(f==='other'?'其他':'其他·'+f); }
+function fmtTok(n){ n=+n||0; return n>=10000?(n/10000).toFixed(1)+'万':n>=1000?(n/1000).toFixed(1)+'k':String(n); }
+function aiUseRec(feat,tin,tout,est){
+  if(!AIUSE||typeof AIUSE!=='object'||!AIUSE.total) AIUSE={total:{calls:0,in:0,out:0},byFeat:{},byDay:{},log:[]};
+  if(!Array.isArray(AIUSE.log)) AIUSE.log=[];
+  feat=String(feat||'other');
+  tin=Math.max(0,Math.round(+tin||0)); tout=Math.max(0,Math.round(+tout||0));
+  const add=o=>{ o.calls=(o.calls||0)+1; o.in=(o.in||0)+tin; o.out=(o.out||0)+tout; };
+  add(AIUSE.total); add(AIUSE.byFeat[feat]||(AIUSE.byFeat[feat]={})); add(AIUSE.byDay[aiDayKey()]||(AIUSE.byDay[aiDayKey()]={}));
+  AIUSE.log.unshift({at:Date.now(),feat:feat,in:tin,out:tout,est:!!est});
+  if(AIUSE.log.length>50) AIUSE.log.length=50;
+  const keys=Object.keys(AIUSE.byDay).sort();
+  while(keys.length>60){ delete AIUSE.byDay[keys.shift()]; }
+  saveAiUse();
+}
+
+/* AI 生成内容标注（可信度分级：稳=人工校验入库 / 推断=默认 / 存疑=待核实）；历史 ai: 题无标注的按「推断」展示 */
+function aiMetaOf(q){
+  if(q.aiMeta) return q.aiMeta;
+  if(q.uid&&String(q.uid).startsWith('ai:')) return {kind:'target',conf:'推断'};
+  return null;
+}
+function aiBadgeHtml(q){
+  const m=aiMetaOf(q); if(!m) return '';
+  const kn=m.kind==='variant'?'变式':'定向';
+    return `<span class="tag gold" title="AI 生成题：${m.conf==='稳'?'已人工校验入库':'未人工校验，作答时以解析自行核对'}">${ic('sparkles')} AI·${kn}·${esc(m.conf)}</span>`;
+}
+
+/* 题目练习统计（笔试，按题目 uid 累计）：{qid:{n:作答次数,ok:答对次数,lastAt}} —— 「未练习题」模式与练习进度（已练/未练）据此计算 */
+let QSTAT = DB.read('qstat', {});
+function saveQStat(){ DB.write('qstat',QSTAT); }
+
+/* 素材库（带标签） */
+function getMaterials(){ return DB.read('materials',[]); }
+function saveMaterials(m){ DB.write('materials',m); }
+function addMaterial(text,src,tags){ if(!text||!text.trim()) return; const m=getMaterials();
+  const body=text.trim(), fp=dataFp(normalizeTxt(body));   /* 同一句话只留一条：各模块点评里的「收藏」可以连点 */
+  if(m.some(x=>dataFp(normalizeTxt(String(x.text||'').trim()))===fp)){ toast('这句已在素材库里'); return; }
+  m.unshift({id:uid(),text:body,src:src||'',tags:(tags||[]).map(String).filter(Boolean),at:Date.now()});
+  saveMaterials(m.slice(0,1000)); }
+
+/* 申论 题目库通用操作（题目与作答分离，支持一题多练）
+ * 题目结构: {id, at, week, ...题目字段, ref, unlockedRef, attempts:[{id,at,versions/evals,final,...}]} */
+function getQs(key){ return DB.read(key,[]); }
+function saveQs(key,qs){ DB.write(key,qs); }
+/* 题目库 AI 评分回调用：await 之后重读题库、按题 id 与作答 id 重新定位，返回 {qs,a}。
+ * 等待模型回应的几十秒里用户可能继续写、切题或新开一次作答——拿着请求前抓的旧快照整包写回，
+ * 会把等待期间保存的草稿和新建的作答一并抹掉（实测丢稿）。作答或题已被删除返回 null */
+function relocateAttempt(listFn, qid, aid){
+  const qs=listFn(), q=qs.find(x=>x.id===qid);
+  const a=(q&&Array.isArray(q.attempts))?q.attempts.find(x=>x.id===aid):null;
+  return a?{qs,a}:null;
+}
+/* 右栏显隐（essay/iv/sp 各自记忆） */
+function railOn(name){ return !(((SETTINGS.display||{}).rails||{})[name]===false); }
+function toggleRail(name){
+  const r={...((SETTINGS.display||{}).rails||{})};
+  r[name]=!railOn(name);
+  SETTINGS.display={...(SETTINGS.display||{}),rails:r}; saveSettings();
+}
+/* 题目卡吸顶显隐（essay/sp 各自记忆，默认显示） */
+function qHidden(m){ return !!(((SETTINGS.display||{}).qHidden||{})[m]); }
+function setQHidden(m,v){
+  const s={...((SETTINGS.display||{}).qHidden||{})};
+  s[m]=!!v;
+  SETTINGS.display={...(SETTINGS.display||{}),qHidden:s}; saveSettings();
+}
+/* 视图切换时清掉挂在 body 下的悬浮件（练习底部栏 / 模拟考悬浮计时，各渲染函数按需重建） */
+function ecFixedBarsRemove(){ ['#pracBar','#mockPill'].forEach(s=>{ const b=document.querySelector(s); if(b) b.remove(); }); }
+/* 视图表：switchView 与 hashchange（浏览器前进/后退、手改地址栏）共用这一张，别再各抄一份
+ * （两张手抄表曾分叉：hashchange 那张漏了 paper，从试卷页前进回来视图不动）。
+ * 各分片是独立的 <script>，后面分片的渲染函数在 p01 顶层还取不到，所以写成调用时才取 */
+function ecRoute(name){
+  return ({practice:renderPractice, banks:renderBanks, wrong:renderWrong, mock:renderMock, essay:renderEssay, materials:renderMaterials, stats:renderStats, settings:renderSettings, paper:renderPaper})[name];
+}
+function switchView(name){
+  ecFixedBarsRemove();
+  window.scrollTo(0,0);   /* 切视图回顶部：否则从台账深处切走会落在半屏 */
+  $$('#nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===name));
+  $$('.view').forEach(v=>v.classList.toggle('on', v.id==='view-'+name));
+  location.hash=name;
+  ecRoute(name)();
+  if(innerWidth<900 && currentSidebar()!=='off') setSidebar('off',false);   /* 窄屏选完自动收起抽屉 */
+}
+
+/* 长页面锚点导航（设置/统计 chipnav）：点 chip 平滑滚到对应卡片 */
+function bindChipNav(scopeSel){
+  $$(scopeSel+' [data-anch]').forEach(a=>a.onclick=()=>{
+    const el=document.getElementById(a.dataset.anch);
+    if(el) el.scrollIntoView({block:'start'});   /* 瞬时滚动：部分内嵌 WebView 里 smooth 会被静默取消 */
+  });
+}
+
+/* ---------------- 题目导入通用组件 ---------------- */
+function parseImportArray(text){
+  let j=JSON.parse(text);
+  if(typeof j==='string') j=JSON.parse(j);
+  if(Array.isArray(j)) return j;
+  if(j&&Array.isArray(j.questions)) return j.questions;
+  if(j&&Array.isArray(j.qs)) return j.qs;
+  if(j&&Array.isArray(j.data)) return j.data;
+  if(j&&Array.isArray(j['题目'])) return j['题目'];
+  return [];
+}
+function importPanelHtml(prefix,hint){
+  return `<div class="impbox">
+    <div class="small muted" style="margin-bottom:6px">${hint}</div>
+    <div class="row">
+      <button class="btn sm" data-${prefix}tmpl>${ic('download')} 下载模板</button>
+      <label class="btn sm" style="cursor:pointer">${ic('file-text')} 选择 JSON 文件<input type="file" accept=".json,.txt" style="display:none" data-${prefix}file></label>
+    </div>
+    <textarea class="code" data-${prefix}ta style="min-height:110px;margin-top:8px" placeholder="把（其他 AI 生成的）题目 JSON 粘贴到这里…"></textarea>
+    <div style="margin-top:6px"><button class="btn sm primary" data-${prefix}go>${ic('upload')} 导入</button></div>
+    <div class="small muted" style="margin-top:6px">导入的题目与材料由使用者自行提供，其来源、准确性与版权由使用者负责确认；本应用仅提供练习功能，不内置任何题库内容。<br>如想持续更新、获取、分享题库，可关注观溳公众号。</div>
+  </div>`;
+}
+function bindImportPanel(prefix, dl, tmplObj, importer){
+  const q=s=>document.querySelector('[data-'+prefix+s+']');
+  q('tmpl').onclick=()=>download(dl,JSON.stringify(tmplObj,null,2),'application/json');
+  const fi=q('file');
+  fi.onchange=async()=>{ const f=fi.files[0]; if(f) q('ta').value=await f.text(); fi.value=''; };
+  q('go').onclick=()=>{
+    const txt=q('ta').value.trim();
+    if(!txt){ toast('请先粘贴 JSON 或选择文件',true); return; }
+    try{ const r=importer(txt); toast(r.msg); q('ta').value=''; }
+    catch(e){ toast('导入失败：'+e.message,true); }
+  };
+}
+function copyText(t){
+  const fb=()=>{ const ta=document.createElement('textarea'); ta.value=t; document.body.appendChild(ta);
+    ta.select(); try{document.execCommand('copy');toast('已复制到剪贴板');}catch(_){toast('复制失败，请手动选择文本复制',true);} ta.remove(); };
+  if(navigator.clipboard&&navigator.clipboard.writeText)
+    navigator.clipboard.writeText(t).then(()=>toast('已复制到剪贴板'),fb);
+  else fb();
+}
+/* 可收起面板：已展开则再点收起；同组面板互斥 */
+function togglePanelBox(box, group, build){
+  if(box.dataset.open){ box.dataset.open=''; box.style.display='none'; box.innerHTML=''; return false; }
+  (group||[]).forEach(s=>{ const b=$(s); if(b&&b!==box&&b.dataset.open){ b.dataset.open=''; b.style.display='none'; b.innerHTML=''; } });
+  box.dataset.open='1'; box.style.display='block';
+  if(build) build();
+  return true;
+}
+
+/* 各模块导入模板（下载给用户参考/填写） */
+const IMPORT_TEMPLATES = {
+  written:{ file:'笔试题目模板.json', obj:{
+    说明:'type 取值：single=单选 / multi=多选 / judge=判断；answer：单选如 "A"，多选如 "ABD"，判断为 "正确" 或 "错误"',
+    questions:[
+      {type:'single',stem:'（单选示例）中国式现代化的本质要求是：',options:['实现全体人民共同富裕','选项B','选项C','选项D'],answer:'A',analysis:'解析：写明依据…',knowledge:'中国式现代化'},
+      {type:'multi',stem:'（多选示例）下列属于税收法定原则要求的有：',options:['税种由法律规定','税率法定','由基层自行设定税目','征税程序法定'],answer:'ABD',analysis:'解析…',knowledge:'税法原理'},
+      {type:'judge',stem:'（判断示例）全面从严治党永远在路上。',options:[],answer:'正确',analysis:'解析…',knowledge:'党建'}
+    ]}},
+  essay:{ file:'申论题目模板.json', obj:[
+    {title:'（示例）以一流营商环境厚植发展沃土',hotTopic:'营商环境',
+     material:'给定资料：近年来税务部门持续开展便民办税春风行动……（600-900字，含事例与数据）',
+     question:'结合给定资料，自拟题目，写一篇议论文（1000-1200字）',focus:'政策理解与文字表达',
+     ref:{text:'参考范文全文（1000-1200字）…',structure:[{part:'标题',note:'对仗式，点明立意'},{part:'开头',note:'引题+亮明总论点'}],highlights:['开头点题快','用例贴切']}}
+  ]},
+  mock:{ file:'模拟卷模板.json', obj:{
+    说明:'一份 JSON = 一套模拟卷。sections[].kind 取值：objective=客观题（题内 type=single/multi/judge，answer 如 "A"/"ABD"/"正确"，整节共用 scorePer 每题分值）；case=案例分析题（asks 每问含 text 与 score）；essay=材料作文题。warnings 高频错题预警（sec 从 1 数起、no 为该节题号）与 advice 估分建议均可空。',
+    title:'（示例）模拟卷标题', durationMin:120,
+    rule:'评分规则说明（可空）', advice:'估分与复习建议（markdown 文本，可空）',
+    sections:[
+      {name:'一、单项选择题',short:'单选题',kind:'objective',scorePer:2,
+       questions:[{type:'single',stem:'（示例）题干（　）。',options:['选项A','选项B','选项C','选项D'],answer:'A',analysis:'解析…',knowledge:'知识点'}]},
+      {name:'四、案例分析题',short:'案例分析',kind:'case',
+       questions:[{stem:'（示例）某局某业务办理案',material:'案例背景材料全文…',
+         asks:[{text:'（1）第一问。',score:9},{text:'（2）第二问。',score:8}],
+         refPoints:'评分要点（可空，逐问列给分点）',hint:'答题框架提示（可空）'}]},
+      {name:'五、材料作文题',short:'材料作文',kind:'essay',
+       questions:[{material:'材料一：…\n材料二：…',requirement:'写作要求（含字数）',
+         rubric:'立意站位8、结构逻辑7、论证与论据6、语言规范4',
+         refTitles:'《参考标题1》《参考标题2》（可空）',refOutline:'参考提纲（可空）'}]}
+    ],
+    warnings:[{sec:1,no:1,trap:'易错点描述',fix:'纠偏要点'}]}}
+};
+
+/* 外部出题提示词（复制到其他 AI/Agent 生成题目，再导入本工具） */
+const EXTERNAL_PROMPTS = {
+  written:{ label:'笔试出题提示词', prompt:
+`你是公务员选拔/竞争上岗考试的命题专家，熟悉税务系统与机关工作实际。
+请围绕主题【填写主题，如：党建知识/税收征管/领导胜任力】命制【填写数量，如 10】道练习题。
+
+要求：
+1. 题型混合：单选题、多选题、判断题；
+2. 题干严谨、情境具体、答案唯一；多选题答案为 2 个及以上字母；
+3. 每题附解析并写明依据；
+4. 贴近两测/竞争上岗考试风格。
+
+只输出 JSON（不要任何解释、不要代码块标记）：
+{"questions":[{"type":"single","stem":"题干","options":["选项A内容","选项B内容","选项C内容","选项D内容"],"answer":"A","analysis":"解析","knowledge":"知识点"},{"type":"multi","stem":"题干","options":["A内容","B内容","C内容","D内容"],"answer":"ABD","analysis":"解析","knowledge":"知识点"},{"type":"judge","stem":"陈述句","options":[],"answer":"正确","analysis":"解析","knowledge":"知识点"}]}`},
+  essay:{ label:'申论出题提示词', prompt:
+`你是公务员遴选/选拔考试的申论命题与写作专家。
+请围绕主题【填写主题，如：优化营商环境】命制【填写数量，如 3】道申论大作文题。
+
+要求：
+1. 每题含给定资料（600-900字，有具体事例与数据感）；
+2. 作答要求为 1000-1200 字议论文；
+3. 每题附参考范文（1000-1200字，标题有力、结构清晰、论证充分），以及结构拆解与 3 条亮点。
+
+只输出 JSON 数组（不要任何解释、不要代码块标记）：
+[{"title":"题目/文章标题","hotTopic":"热点主题词","material":"给定资料全文","question":"作答要求（写明字数）","focus":"考察重点","ref":{"text":"参考范文全文","structure":[{"part":"标题/开头/分论点一","note":"写法说明"}],"highlights":["亮点1","亮点2","亮点3"]}}]`},
+};
+
+/* ---------------- 字号缩放 ---------------- */
+const ZOOM_LEVELS=[0.85,0.925,1,1.1,1.25,1.4];
+/* 吸顶面板重算注册表：申论资料面板的 top 按上方卡片高度算，旋转或改缩放后会失效。
+ * p05 push 自己的重算函数；resize/orientationchange 防抖触发，applyZoom 也触发
+ * （body.style.zoom 改变布局但不触发 resize 事件，必须显式调） */
+const EC_STICKY_RE=[];
+function ecStickyRelayout(){ EC_STICKY_RE.forEach(f=>{ try{ f(); }catch(e){} }); }
+if(typeof window!=='undefined'&&window.addEventListener){
+  window.addEventListener('resize',debounce(ecStickyRelayout,160));
+  window.addEventListener('orientationchange',debounce(ecStickyRelayout,160));
+}
+function applyZoom(){
+  const z=(SETTINGS.display&&SETTINGS.display.zoom)||1;
+  document.body.style.zoom=z;
+  /* 视口单位补偿：body zoom 会把 100vh 放大 z 倍（产生放大后的空白滚动），
+   * --vph=calc(100vh/var(--zoom)) 供 .shell/#sb/.duo-rail 等使用，把高度拉回真实视口 */
+  document.documentElement.style.setProperty('--zoom',String(z));
+  const el=$('#zoomVal'); if(el) el.textContent=Math.round(z*100)+'%';
+  if(typeof ecStickyRelayout==='function') ecStickyRelayout();
+}
+/* ---------------- 深浅色主题与配色主题（head 早期脚本已先行套一次，这里负责切换与 meta 同步） ----------------
+ * data-theme 管明暗（auto/light/dark），data-palette 管配色（navy默认/pine/crimson/amber），
+ * data-style 管风格气质（gongwen公文信笺默认/order秩序台/cockpit备考驾驶舱），三者正交组合。
+ * PALETTE_BG 需与 CSS 的 :root/[data-style=gongwen][data-palette=…] 画布基调保持一致（深色画布全局统一）。 */
+const PALETTES={
+  navy:{name:'藏青公文',swatch:'#1e4e79'},
+  pine:{name:'松烟青',swatch:'#2c5f52'},
+  crimson:{name:'绛纱',swatch:'#7e3a44'},
+  amber:{name:'赭陶',swatch:'#8a5a2b'},
+};
+const PALETTE_BG={navy:'#f6f4ef',pine:'#f3f4ef',crimson:'#f6f2ef',amber:'#f6f3ec'};
+const STYLES={
+  gongwen:{name:'公文信笺',swatch:'#7e6f54'},
+  order:{name:'秩序台',swatch:'#9aa3af'},
+  cockpit:{name:'备考驾驶舱',swatch:'#334155'},   /* 冷灰板岩：驾驶舱的气质色，与藏青公文区分 */
+};
+function themeMode(){ return (SETTINGS.display&&SETTINGS.display.theme)||'auto'; }
+function paletteMode(){ const p=(SETTINGS.display&&SETTINGS.display.palette)||'navy'; return PALETTES[p]?p:'navy'; }
+function styleMode(){ const s=(SETTINGS.display&&SETTINGS.display.style)||'gongwen'; return STYLES[s]?s:'gongwen'; }
+function applyTheme(){
+  const m=themeMode();
+  const dark=m==='dark'||(m==='auto'&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);
+  const pal=paletteMode();
+  document.documentElement.setAttribute('data-theme',dark?'dark':'light');
+  document.documentElement.setAttribute('data-palette',pal);
+  document.documentElement.setAttribute('data-style',styleMode());
+  const meta=document.querySelector('meta[name="theme-color"]');
+  const st=styleMode();
+  const lightBg=st==='order'?'#f6f7f9':st==='cockpit'?'#f4f6f9':PALETTE_BG[pal];
+  if(meta) meta.setAttribute('content',dark?'#13141b':lightBg);
+}
+if(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').addEventListener)
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);
+function stepZoom(dir){
+  let cur=(SETTINGS.display&&SETTINGS.display.zoom)||1;
+  let i=ZOOM_LEVELS.indexOf(cur); if(i<0) i=2;
+  i=Math.max(0,Math.min(ZOOM_LEVELS.length-1,i+dir));
+  SETTINGS.display={...(SETTINGS.display||{}),zoom:ZOOM_LEVELS[i]}; saveSettings(); applyZoom();
+  toast('显示比例 '+Math.round(ZOOM_LEVELS[i]*100)+'%');
+}
+
+/* ---------------- 三栏宽度拖拽（边栏 / 右栏，全局生效并记忆） ---------------- */
+function applyColsW(){
+  const d=SETTINGS.display||{};
+  document.documentElement.style.setProperty('--sbw',(d.sbW||216)+'px');
+  document.documentElement.style.setProperty('--railw',(d.railW||340)+'px');
+}
+applyColsW();
+/* 列宽拖拽（Pointer Events：鼠标/触屏同一路径；配 .sb-grip/.rgrip 的 touch-action:none 防滚动抢占） */
+document.addEventListener('pointerdown',e=>{
+  const g=e.target.closest('[data-colgrip]'); if(!g) return;
+  const isSb=g.dataset.colgrip==='sb';
+  const d=SETTINGS.display||{};
+  const startW=isSb?(d.sbW||216):(d.railW||340);
+  const startX=e.clientX;
+  const cl=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+  /* 边栏手柄在其右缘：拖右变宽；右栏手柄在其左缘（分隔线）：拖右变窄——都让分隔线跟随鼠标 */
+  const dir=isSb?1:-1;
+  const calc=ev=>cl(Math.round(startW+dir*(ev.clientX-startX)), isSb?180:260, isSb?400:600);
+  g.classList.add('drag'); document.body.classList.add('coldrag');
+  e.preventDefault();
+  const mv=ev=>{ document.documentElement.style.setProperty(isSb?'--sbw':'--railw', calc(ev)+'px'); };
+  const up=ev=>{
+    document.removeEventListener('pointermove',mv); document.removeEventListener('pointerup',up);
+    document.removeEventListener('pointercancel',up);
+    g.classList.remove('drag'); document.body.classList.remove('coldrag');
+    SETTINGS.display={...d,[isSb?'sbW':'railW']:calc(ev)}; saveSettings();
+  };
+  document.addEventListener('pointermove',mv); document.addEventListener('pointerup',up);
+  document.addEventListener('pointercancel',up);
+});
+
+/* ---------------- 左侧边栏三态（full / mini / off） ---------------- */
+const SB_MODES=['full','mini','off'];
+function setSidebar(mode,persist){
+  document.body.classList.remove('sb-full','sb-mini','sb-off');
+  document.body.classList.add('sb-'+mode);
+  const b=$('#sbToggle');
+  if(b){
+    b.innerHTML = ic(mode==='mini'?'panel-left-open':'panel-left-close');
+    b.title = mode==='mini'?'展开边栏':'收起为图标栏';
+    b.setAttribute('aria-label',b.title);
+  }
+  if(persist){ SETTINGS.display={...(SETTINGS.display||{}),sidebar:mode}; saveSettings(); }
+}
+function currentSidebar(){ return SB_MODES.find(m=>document.body.classList.contains('sb-'+m))||'full'; }
+
+/* ================================================================
+ * AI 提示词模板（可在设置中编辑覆盖；{{变量}} 会被实际内容替换）
+ * 每个模板 = system(角色) + user(任务说明) + json(输出结构模板，可为 null)
+ * ================================================================ */
+const DEFAULT_PROMPTS = {
+  essayGen: { label:'申论 · 出题（含范文）', vars:'{{hint}} = 主题方向（可为空）',
+    system:'你是公务员遴选/副科正科选拔考试的申论命题与写作专家，熟悉税务系统工作实际。只输出 JSON，不输出任何其他内容。',
+    user:'请命制一道申论大作文题。要求：\n1. 主题结合近期时政热点（如高质量发展、中国式现代化、基层治理、优化营商环境、新质生产力等）与税务系统/机关工作实际{{hint}}；\n2. 给定资料 600-900 字，含具体事例与数据感；\n3. 大作文要求写 1000-1200 字议论文；\n4. 同时撰写一篇高质量参考范文（1000-1200字，标题有力、结构清晰、论证充分），并附结构拆解与 3 条亮点。\n所有字段都必须填写实际内容，不许留空。',
+    json:'{\n  "title": "题目/文章标题",\n  "hotTopic": "热点主题词",\n  "material": "给定资料全文（600-900字）",\n  "question": "作答要求（写明字数等）",\n  "focus": "考察重点",\n  "ref": {\n    "text": "参考范文全文（1000-1200字）",\n    "structure": [ { "part": "标题/开头/分论点一", "note": "写法说明" } ],\n    "highlights": [ "亮点1", "亮点2", "亮点3" ]\n  }\n}' },
+  essayRef: { label:'申论 · 补写参考范文', vars:'{{title}} {{question}} {{material}} = 已有题目信息',
+    system:'你是申论写作专家。只输出 JSON，不输出任何其他内容。',
+    user:'请为下方申论题撰写一篇高质量参考范文（1000-1200字，标题有力、结构清晰、论证充分），并附结构拆解与 3 条亮点。\n\n【题目】{{title}}\n【作答要求】{{question}}\n【给定资料】{{material}}',
+    json:'{\n  "text": "参考范文全文",\n  "structure": [ { "part": "标题/开头/分论点一", "note": "写法说明" } ],\n  "highlights": [ "亮点1", "亮点2", "亮点3" ]\n}' },
+  essayScore: { label:'申论 · 阅卷评分', vars:'{{title}} {{question}} {{material}} = 题目信息；{{essay}} = 考生文章',
+    system:'你是申论资深阅卷专家，评分严格、意见具体、可操作。只输出 JSON。',
+    user:'请为下面这篇申论文章评分并批改。\n\n【题目】{{title}}\n【作答要求】{{question}}\n【给定资料】{{material}}\n【考生文章】\n{{essay}}\n\n评分维度与满分：立意30、结构20、论证25、语言15、政策规范10，总分为五项之和。\n逐段批注请引用文章原文片段（每段取开头约15-30字）。',
+    json:'{\n  "scores": { "立意": 0, "结构": 0, "论证": 0, "语言": 0, "政策规范": 0 },\n  "total": 0,\n  "overall": "120字内总评",\n  "paras": [ { "quote": "原文片段", "comment": "本段批改" } ],\n  "suggestions": [ "具体修改建议1", "具体修改建议2" ],\n  "highlights": [ "文章亮点1", "文章亮点2" ]\n}' },
+  mockCaseAnalysis: { label:'模拟考 · 案例分析审题解析', vars:'{{material}} {{asks}} {{refPoints}} = 案例与设问（评分要点可空）',
+    system:'你是公务员选拔考试案例分析题命题与阅卷专家，熟悉税务系统业务场景与机关工作实际。用简体中文 markdown 输出，不输出 JSON。',
+    user:'请为下面这道案例分析题写一份考后复盘用的【答案解析】，400-700字，依次包括：\n① 审题定位：本题属于哪类案例、考查什么能力；\n② 逐问答题框架：每一问的作答结构与要点方向（分条列出）；\n③ 高分关键与常见失分点。\n\n【案例背景】{{material}}\n【问题】{{asks}}\n【评分要点】{{refPoints}}',
+    json:null },
+  mockCaseRef: { label:'模拟考 · 案例分析参考答案', vars:'{{material}} {{asks}} {{refPoints}} = 案例与设问',
+    system:'你是公务员选拔考试案例分析命题专家，参考答案要点全面、层次分明、表述规范。只输出 JSON，不输出任何其他内容。',
+    user:'请为下面的案例分析题撰写【参考答案】。\n要求：\n1. 逐问作答，每问按「要点分条+一句简析」组织，与该问分值匹配、紧扣材料，不泛泛而谈；\n2. 若提供了评分要点，参考答案须覆盖其中全部给分点。\n\n【案例背景】{{material}}\n【问题】{{asks}}\n【评分要点】{{refPoints}}',
+    json:'{\n  "answers": [ { "idx": 1, "points": "第1问参考答案全文（要点分条）" } ],\n  "tips": "整体作答提示（本题的作答思路与节奏建议）"\n}' },
+  mockCaseScore: { label:'模拟考 · 案例分析AI评分', vars:'{{material}} {{asks}} {{refPoints}} = 案例与评分要点；{{answer}} = 考生作答',
+    system:'你是公务员选拔考试案例分析题资深阅卷人，按要点给分、严格公正、批注具体可操作。只输出 JSON。',
+    user:'请按评分要点为下面这道案例分析题的考生作答评分。\n\n【案例背景】{{material}}\n【问题与分值】{{asks}}\n【评分要点】{{refPoints}}\n【考生作答】\n{{answer}}\n\n评分规则：按要点给分，答到才给分，逐问评分且不得超过该问满分；考生未作答的问计 0 分。',
+    json:'{\n  "asks": [ { "idx": 1, "score": 0, "comment": "本问批注：答到/遗漏了哪些要点，缺在哪里" } ],\n  "total": 0,\n  "overall": "100字内总评",\n  "suggestions": [ "具体改进建议1", "具体改进建议2" ]\n}' },
+  mockEssayAnalysis: { label:'模拟考 · 材料作文审题解析', vars:'{{material}} {{requirement}} {{rubric}} {{refOutline}} = 题目信息（提纲可空）',
+    system:'你是申论阅卷与写作指导专家，熟悉机关选拔考试材料作文。用简体中文 markdown 输出，不输出 JSON。',
+    user:'请为下面这道材料作文题写一份考后复盘用的【审题解析与写作指导】，400-700字，依次包括：\n① 审题与立意：材料主旨、最佳立意方向（可给2-3个备选并点评优劣）；\n② 拟题建议：2-3个参考标题；\n③ 结构安排：推荐提纲（分段说明每段写什么）；\n④ 素材与语言：可引用的政策表述与语言站位提醒。\n\n【给定材料】{{material}}\n【写作要求】{{requirement}}\n【评分标准】{{rubric}}\n【参考提纲】{{refOutline}}',
+    json:null },
+  mockEssayRef: { label:'模拟考 · 材料作文参考范文', vars:'{{material}} {{requirement}} {{rubric}} = 题目信息',
+    system:'你是申论写作专家。只输出 JSON，不输出任何其他内容。',
+    user:'请为下面的材料作文题撰写一篇高质量【参考范文】（1000-1200字），要求：标题有力、紧扣材料主题；结构完整（五段三分或类似经典结构）；论证充分、贴合评分标准；语言规范、站位准确，体现机关文字风格。\n\n【给定材料】{{material}}\n【写作要求】{{requirement}}\n【评分标准】{{rubric}}',
+    json:'{\n  "title": "范文标题",\n  "text": "参考范文全文（1000-1200字）",\n  "outline": "结构提纲（一段话说明全文结构）"\n}' },
+  mockEssayScore: { label:'模拟考 · 材料作文AI评分', vars:'{{material}} {{requirement}} {{rubric}} = 题目信息；{{essay}} = 考生文章',
+    system:'你是申论资深阅卷专家，评分严格、意见具体、可操作。只输出 JSON。',
+    user:'请按评分标准为下面这篇考场材料作文评分并批改。\n\n【给定材料】{{material}}\n【写作要求】{{requirement}}\n【评分标准（维度与满分）】{{rubric}}\n【考生文章】\n{{essay}}\n\nscores 的键名必须与评分标准中的维度名完全一致；逐段批注请引用文章原文片段（每段取开头约15-30字）。',
+    json:'{\n  "scores": { "立意站位": 0, "结构逻辑": 0, "论证与论据": 0, "语言规范": 0 },\n  "total": 0,\n  "overall": "120字内总评",\n  "paras": [ { "quote": "原文片段", "comment": "本段批注" } ],\n  "suggestions": [ "具体修改建议1", "具体修改建议2" ]\n}' },
+  weakAnalysis: { label:'错题本 · AI薄弱点分析', vars:'{{bankStats}} = 各题库正确率；{{stems}} = 最近错题摘录',
+    system:'你是备考诊断专家，擅长从错题中归纳知识盲区。只输出 JSON。',
+    user:'以下是备考者的答题情况。请归纳出 3-6 个最薄弱的知识点，并各给一条针对性复习建议。\n各题库正确率：{{bankStats}}\n最近错题（部分）：\n{{stems}}',
+    json:'{\n  "points": [ { "name": "知识点名", "count": 0, "advice": "20-40字复习建议" } ]\n}' },
+  optAnalysis: { label:'错题本 · AI逐项解析', vars:'{{stem}} {{opts}} {{ans}} {{analysis}} = 题目信息（现有解析可空）',
+    system:'你是命题与教研专家，擅长逐项剖析选择题的干扰项设计。只输出 JSON。',
+    user:'请为下面这道题写「逐项解析」：只针对每个错误选项，逐一讲清它为什么错、对应哪个知识点、正确的说法应该是什么；正确选项不要写。每条 40-90 字，依据具体，不写空话。\n\n【题干】{{stem}}\n【选项】\n{{opts}}\n【正确答案】{{ans}}\n【现有解析】{{analysis}}',
+    json:'{\n  "opts": {\n    "错误选项的完整原文": "为什么错（40-90字，含正确说法）"\n  }\n}' },
+  qaChat: { label:'做题 · AI问答（解析追问）', vars:'{{stem}} {{opts}} {{ans}} {{analysis}} = 当前题目信息',
+    system:'你是资深教研老师，正在给备考学员讲解一道已作答完的题目。请针对学员对本题的追问作答：准确、简明、有依据，紧扣题干与选项，先给结论再展开；用简体中文 markdown 输出，不要输出 JSON，不要编造题目里没有的信息；学员的理解有误时要直接指出。',
+    user:'当前题目信息如下，学员接下来会就本题继续追问，请结合这些内容回答。\n\n【题干】{{stem}}\n【选项】\n{{opts}}\n【正确答案】{{ans}}\n【解析】{{analysis}}',
+    json:null },
+  targetGen: { label:'笔试 · AI定向出题', vars:'{{topics}} = 薄弱知识点；{{samples}} = 已有错题风格样例',
+    system:'你是公务员选拔/两测考试命题专家。只输出 JSON，不要输出其他内容。',
+    user:'请命制 6 道练习题，用于强化薄弱知识点。\n薄弱知识点：{{topics}}\n参考已有题目风格：\n{{samples}}\n\n要求：题型混合（单选3道、多选2道、判断1道）；题干严谨、答案唯一；解析写清依据。多选题答案2个及以上字母。',
+    json:'{\n  "questions": [\n    {\n      "type": "single|multi|judge",\n      "stem": "题干",\n      "options": [ "A内容", "B内容", "C内容", "D内容" ],\n      "answer": "A 或 ABD 或 正确/错误",\n      "analysis": "解析",\n      "knowledge": "知识点"\n    }\n  ]\n}' },
+  variantGen: { label:'错题本 · AI变式题（2道，待人工校验）', vars:'{{stem}} {{opts}} {{ans}} {{analysis}} = 原题信息',
+    system:'你是公务员选拔/两测考试命题专家，擅长在不改变考点的前提下变换命题情境。只输出 JSON，不要输出其他内容。',
+    user:'请围绕下面这道原题的核心考点，命制 2 道变式题。要求：\n1. 考点相同，但题干情境、选项设置与原题明显不同；\n2. 只出单选/多选（不出判断题）；单选题答案唯一；多选题答案为 2 个及以上字母；\n3. 每题解析逐项写清：正确选项为什么对、其余选项各错在哪里；\n4. 题干严谨、设问明确，不诱导歧义。\n\n【原题】{{stem}}\n【原题选项】\n{{opts}}\n【原题答案】{{ans}}\n【原题解析】{{analysis}}',
+    json:'{\n  "questions": [\n    {\n      "type": "single|multi",\n      "stem": "变式题题干",\n      "options": [ "A内容", "B内容", "C内容", "D内容" ],\n      "answer": "A 或 ABD",\n      "analysis": "逐项解析：正确项为什么对、其余项为什么错",\n      "knowledge": "考点名"\n    }\n  ]\n}' },
+  weeklyReport: { label:'统计 · AI备考周报', vars:'{{statsBlock}} = 本周训练数据汇总（输出为 markdown，非 JSON）',
+    system:'你是备考教练，擅长依据训练数据给出诊断与下周计划。用简体中文、markdown 输出，200-400字。',
+    user:'请根据本周备考数据写周报，包含：本周表现小结、暴露的薄弱点、下周三项重点安排（含建议题量）。\n{{statsBlock}}',
+    json:null }
+};
+function buildPrompt(name, vars){
+  const d=DEFAULT_PROMPTS[name];
+  const o=(SETTINGS.prompts||{})[name]||{};
+  let sys=(o.system!=null&&o.system!=='')?o.system:d.system;
+  let usr=(o.user!=null&&o.user!=='')?o.user:d.user;
+  let jsn=(o.json!=null&&o.json!=='')?o.json:d.json;
+  for(const [k,v] of Object.entries(vars||{})){
+    const val=v==null?'':String(v);
+    sys=sys.split('{{'+k+'}}').join(val);
+    usr=usr.split('{{'+k+'}}').join(val);
+    if(jsn) jsn=jsn.split('{{'+k+'}}').join(val);
+  }
+  if(jsn) usr = usr + '\n\n只输出符合如下结构的 JSON（保持英文键名与结构，把中文说明替换为实际内容）：\n' + jsn;
+  return {system:sys, user:usr};
+}
+
+</script>

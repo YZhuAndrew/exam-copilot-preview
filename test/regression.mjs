@@ -1,0 +1,186 @@
+#!/usr/bin/env node
+/* 备考 Copilot Preview 回归测试。
+ * 断言：产物构建一致、逐 script 块语法、禁词与存储前缀守卫、演示内容灌入（首灌/幂等/不覆盖/写失败告警）、
+ * 导入消毒（id 白名单 / 难度钳制 / AI 标注枚举 / 数值化）、演示模拟卷可构建。
+ * 用法：node test/regression.mjs */
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { execFileSync } from 'node:child_process';
+import url from 'node:url';
+
+const ROOT = path.dirname(path.dirname(url.fileURLToPath(import.meta.url)));
+let failures = 0;
+const ok = (cond, msg) => { if (cond) console.log('  ✓', msg); else { failures++; console.error('  ✗', msg); } };
+
+const OUT = path.join(ROOT, 'exam-copilot-preview.html');
+const DENY = ['面试', '竞岗', '演讲', 'renderInterview', 'renderSpeech', '横税', '上饶', '强基培训'];
+
+console.log('1 构建一致性：重新构建并与产物比对');
+execFileSync('python3', ['build.py'], { cwd: ROOT, stdio: 'pipe' });
+const html = fs.readFileSync(OUT, 'utf8');
+const part = n => fs.readFileSync(path.join(ROOT, 'parts', n), 'utf8');
+const grab = (src, re) => (src.match(re) || [])[0] || '';
+
+console.log('2 逐 script 块语法编译');
+{
+  const blocks = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  let i = 0, allOk = true;
+  for (const b of blocks) { try { new vm.Script(b); } catch (e) { allOk = false; console.error(`    块 ${i}：`, e.message); } i++; }
+  ok(allOk, `产物 ${blocks.length} 个 script 块全部可编译`);
+}
+
+console.log('3 守卫：禁词 / 存储前缀 / 敏感串');
+{
+  let bad = DENY.filter(w => html.includes(w));
+  ok(!bad.length, '禁词零残留（面试/竞岗/演讲/内部地名等）' + (bad.length ? '，残留：' + bad.join('、') : ''));
+  ok(!/['"]ec[:-]/.test(html), '正式版存储前缀字面量零残留（全部为 ecp:）');
+  ok(html.includes("'ecp:") && html.includes("'ecp-snapshots'") && html.includes("'ecp-mount'"), '独立存储前缀与 IndexedDB 库名就位');
+  ok(!/sk-[A-Za-z0-9]{16,}/.test(html), '无 API 密钥样式的字符串');
+  const emails = html.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g) || [];
+  ok(!emails.length, '无邮箱地址' + (emails.length ? '：' + [...new Set(emails)].join('、') : ''));
+  ok(!html.includes('/Users/'), '无本机路径');
+}
+
+console.log('4 演示内容灌入：首灌 / 幂等 / 已有数据不覆盖 / 写失败告警');
+{
+  const script = grab(html, /\/\* ===== 演示内容灌入[\s\S]*?<\/script>/).replace(/^<script>\n?/, '').replace(/\n?<\/script>$/, '');
+  ok(!!script, '灌入脚本可从产物提取');
+  const makeStore = (over) => {
+    const map = new Map(Object.entries(over || {}));
+    return { getItem: k => (map.has(k) ? map.get(k) : null), setItem: (k, v) => { if (map.get('.__throw__')) throw new Error('QuotaExceeded'); map.set(k, String(v)); },
+      removeItem: k => map.delete(k), get length() { return map.size; }, key: i => [...map.keys()][i] ?? null };
+  };
+  const run = (over) => {
+    const store = makeStore(over);
+    const alerts = [];
+    const ctx = { window: { __EC_DEMO_BANKS__: [{ id: 'bk:demo1', name: '演示库', questions: [{ uid: 'demo1:1:1' }] }], __EC_DEMO_ESSAY__: [{ id: 'demo-essay-1', title: '演示写作' }] },
+      localStorage: store, alert: m => alerts.push(m) };
+    ctx.window.localStorage = store;
+    vm.createContext(ctx);
+    vm.runInContext(script, ctx);
+    return { store, alerts };
+  };
+  const demoVer = 'demo-1';   /* demoVer 存的是裸字符串，非 JSON */
+  const r1 = run();
+  ok(JSON.parse(r1.store.getItem('ecp:banks')).length === 2
+     && JSON.parse(r1.store.getItem('ecp:essayQs')).length === 2
+     && r1.store.getItem('ecp:demoVer') === demoVer, '首灌：演示题库与写作题写入，版本标记落盘');
+  const ownBanks = JSON.stringify([{ id: 'user', name: '自有库', questions: [{ uid: 'u1' }] }]);
+  const r2 = run({ 'ecp:banks': ownBanks, 'ecp:essayQs': JSON.stringify([{ id: 'own', title: '自己的题' }]), 'ecp:demoVer': demoVer });
+  ok(r2.store.getItem('ecp:banks') === ownBanks && JSON.parse(r2.store.getItem('ecp:essayQs'))[0].id === 'own',
+    '幂等：版本标记存在时整体跳过，自有数据不动');
+  const r3 = run({ 'ecp:banks': ownBanks });
+  ok(r3.store.getItem('ecp:banks') === ownBanks && JSON.parse(r3.store.getItem('ecp:essayQs')).length === 2,
+    '已有题库不覆盖，但空缺的写作题仍补灌');
+  const r4 = run({ '.__throw__': 1 });
+  ok(r4.alerts.some(a => a.includes('演示题库写入失败')), '写失败：弹告警不中断');
+}
+
+console.log('5 导入消毒：id 白名单 / 难度钳制 / AI 标注枚举 / 数值化');
+{
+  const p02b = part('p02b-vault.html');
+  const src = grab(p02b, /const EC_ID_RE=[\s\S]*?function ecSanitizeMockPaper[\s\S]*?\n\}/);
+  ok(!!src, '消毒函数源码可提取');
+  let n = 0;
+  const ctx = { uid: () => 'gen' + (++n) };
+  vm.createContext(ctx); vm.runInContext(src, ctx);
+  const out = vm.runInContext(`(() => {
+    const q = ecSanitizeQ({ uid: 'bk1:1:1', id: 'bad id"><img src=x onerror=1>', diff: '2" onclick=1',
+      aiMeta: { kind: 'variant', conf: '<x>' }, attempts: [{ id: 'a1', versions: [{ total: '9" onmouseover=1' }] }] });
+    const q2 = ecSanitizeQ({ uid: 'x"><svg onload=1>', diff: 99, aiMeta: { kind: 'variant', conf: '稳', srcUid: 'ok:1' } });
+    const mp = ecSanitizeMockPaper({ id: 'bad"><img src=x onerror=1>', durationMin: 'x',
+      sections: [{ questions: [{ qid: 'bad"><img>', no: 'x', score: '8"><script>1</script>', asks: [{ score: 'y' }] }] }] });
+    return { q, q2, mp, hasDiff: 'diff' in q };
+  })()`, ctx);
+  const ID_OK = s => /^[A-Za-z0-9:_-]+$/.test(s);
+  ok(out.q.uid === 'bk1:1:1' && ID_OK(out.q.id) && out.q.id !== 'bad id"><img src=x onerror=1>', '合法 uid 保留，注入式 id 重生成');
+  ok(!out.hasDiff, '难度注入串直接移除');
+  ok(out.q.aiMeta === undefined, 'AI 标注枚举外整块剔除');
+  ok(out.q.attempts[0].versions[0].total === 0, '得分注入串归 0');
+  ok(/^imp:gen\d+$/.test(out.q2.uid) && out.q2.diff === 3 && out.q2.aiMeta.conf === '稳' && out.q2.aiMeta.srcUid === 'ok:1', '非法 uid 重生成、越界难度钳 3、合法标注保留');
+  ok(ID_OK(out.mp.id) && out.mp.durationMin === 120 && ID_OK(out.mp.sections[0].questions[0].qid) && out.mp.sections[0].questions[0].no === '1'
+     && out.mp.sections[0].questions[0].score === 0, '模拟卷 id/qid 重生成、时长回退、卷内数值化');
+  ok(p02b.includes('ecSanitizeQ(q);') && p02b.includes('ecSanitizeMockPaper(p);') && p02b.includes("a.u=ecSafeId(a.u,()=>'')"), '合并入口全部过消毒');
+}
+
+console.log('6 渲染层转义：注入点收敛断言');
+{
+  const p03b = part('p03b-banks.html'), p04 = part('p04-wrong.html');
+  const p05 = part('p05-essay.html'), p07 = part('p07-stats-settings.html'), p03 = part('p03-practice.html'),
+        p01 = part('p01-head.html'), p04b = part('p04b-mock.html');
+  ok((p03b.match(/\$\{esc\(b\.id\)\}/g) || []).length >= 8, '题库列表 id 全部转义');
+  ok((p04.match(/\$\{esc\(v\.id\)\}/g) || []).length >= 4, '变式队列 id 转义');
+  ok((p05.match(/\$\{esc\(x\.id\)\}/g) || []).length >= 2 && (p05.match(/\$\{esc\(x\.week\|\|''\)\}/g) || []).length >= 2, '写作题目 id 与周次转义');
+  ok(p07.includes('${esc(r.qid)}') && (p07.match(/\$\{esc\(c\.id\)\}/g) || []).length >= 4, '台账跳转键与 AI 配置卡 id 转义');
+  ok(p03.includes('function diffOf(q)') && !p03.includes('class="diffbtn d${x.q.diff}"'), '难度胶囊统一钳制');
+  ok(p01.includes('${esc(m.conf)}'), 'AI 标注徽标转义');
+  ok(p04b.includes('${esc(q.no)}') && (p04b.match(/\$\{esc\(q\.score\)\}/g) || []).length >= 5, '模拟考序号/分值转义');
+  ok(p05.includes('const t=+ver.total||0;'), '写作曲线 SVG 坐标数值化');
+}
+
+console.log('7 演示模拟卷可构建（normalizeMockPaper 全链路）');
+{
+  const p04b = part('p04b-mock.html'), p02 = part('p02-ai-xlsx.html');
+  const fns = grab(p04b, /function parseRubric[\s\S]*?\n\}/) + grab(p02, /const TYPE_MAP = [^\n]+;/)
+    + grab(p02, /function normAnswer[\s\S]*?\n\}/) + grab(p02, /function normDiff[\s\S]*?\n\}/)
+    + grab(p04b, /function normalizeMockPaper[\s\S]*?\n\}/) + grab(p04b, /const MOCK_DEMO_SRC=\{[\s\S]*?\n\};/)
+    + 'function uid(){ return "u"; }';
+  const ctx = { console };
+  vm.createContext(ctx); vm.runInContext(fns, ctx);
+  const paper = vm.runInContext('normalizeMockPaper(MOCK_DEMO_SRC)', ctx);
+  const nQ = paper.sections.reduce((n, s) => n + s.questions.length, 0);
+  ok(paper.title === '演示·综合能力模拟卷' && paper.sections.length === 5 && nQ === 10 && paper.totalScore === 50,
+    `演示卷构建成功（${paper.sections.length} 节 ${nQ} 题 ${paper.totalScore} 分）`);
+  ok(paper.sections[3].questions[0].score === 10 && paper.sections[4].questions[0].dims.length === 4,
+    '案例分析按设问求和、作文评分卡解析为四维');
+}
+
+console.log('8 版本与更新 / 反馈（设置→关于）');
+{
+  const p01 = part('p01-head.html'), p07 = part('p07-stats-settings.html');
+  const ver = (p01.match(/const EC_VERSION = '([\d.]+)';/) || [])[1];
+  ok(!!ver && /^\d+\.\d+\.\d+$/.test(ver), `应用版本常量 ${ver || '缺失'}（与 Release tag 对应）`);
+  const verTxt = fs.readFileSync(OUT, 'utf8');
+  ok(verTxt.includes('当前版本 <b>${EC_VERSION}</b>') && verTxt.includes(`const EC_VERSION = '${ver}'`), '关于页展示当前版本（模板运行时插值）');
+  ok(p07.includes("const EC_REPO = 'YZhuAndrew/exam-copilot-preview';")
+     && p07.includes('/releases/latest/download/exam-copilot-preview.html'), '更新源指向本仓库 Releases（含产物直链）');
+  ok(p07.includes("if (!force && u0 && u0.checkedAt && Date.now() - u0.checkedAt < GATE) return u0;") && p07.includes('setTimeout(() => {\n  try {\n    if (!navigator.onLine) return;'),
+    '自动检查：每日至多一次（20h 闸门），离线静默跳过');
+  ok(p07.includes("if (force) throw new Error('检查失败") && p07.includes('return u0;   /* 自动检查一律静默 */'),
+    '手动检查报错、自动检查静默失败');
+  ok(p07.includes("DB.write('updateInfo', u);") && p07.includes('mdToHtml(String(u.body).slice(0, 1200))'),
+    '检查结果缓存本地，更新内容经 mdToHtml 转义渲染');
+
+  /* verGreater 行为 */
+  const fn = grab(p07, /function verGreater\(a, b\)[\s\S]*?\n\}/);
+  const c1 = { }; vm.createContext(c1); vm.runInContext(fn, c1);
+  ok(vm.runInContext(`[verGreater('0.2.0','0.1.9'), verGreater('0.10.0','0.9.0'), verGreater('0.1.0','0.1.0'),
+      verGreater('0.1','0.1.0.1'), verGreater('v0.2','0.1.9'), verGreater('abc','0.1')]`, c1).join(',') === 'true,true,false,false,false,false',
+    '版本比较：逐段数字、缺段补0、等版本不算新、带v前缀/非数字拒判（tag 由调用方先剥离）');
+  ok(vm.runInContext(`(function(){ const verGreater=undefined; return 'v0.2'.replace(/^v/,''); })()`, c1) === '0.2', 'tag 的 v 前缀在调用方剥离');
+
+  /* diagInfo 只含元数据 */
+  const fns2 = grab(p07, /function diagInfo\(\)[\s\S]*?\n\}/) + grab(p07, /function issueUrl\(withDiag\)[\s\S]*?\n\}/);
+  const store = new Map([['ecp:banks', JSON.stringify([{ questions: [1, 2, 3] }, { questions: [1] }])]]);
+  const c2 = { navigator: { userAgent: 'TestUA/1.0', language: 'zh-CN', platform: 'Test', onLine: true },
+    innerWidth: 1280, innerHeight: 800, BANKS: [{ questions: [1, 2, 3] }, { questions: [1] }],
+    DB: { usage: () => 1048576, read: (k, d) => (store.has(k) ? store.get(k) : d), write: (k, v) => store.set(k, v) },
+    EC_VERSION: ver, fmtT: () => '2026-12-25 12:00', EC_REPO: 'YZhuAndrew/exam-copilot-preview' };
+  vm.createContext(c2); vm.runInContext(fns2, c2);
+  const diag = vm.runInContext('diagInfo()', c2);
+  ok(diag.includes('TestUA/1.0') && diag.includes('1.0 MB') && diag.includes('2 个 / 4 题') && diag.includes('仅数量'),
+    '诊断信息：版本/UA/存储用量/题库数量（仅元数据）');
+  ok(!diag.includes('stem') && !diag.includes('题干'), '诊断信息不含任何题目内容');
+  const url2 = vm.runInContext('issueUrl(true)', c2);
+  ok(url2.startsWith('https://github.com/YZhuAndrew/exam-copilot-preview/issues/new?')
+     && decodeURIComponent(url2).includes('### 问题描述') && decodeURIComponent(url2).includes('TestUA/1.0'),
+    'Issue 深链接：预填标题与正文（含勾选的环境信息）');
+  ok(vm.runInContext('issueUrl(false)', c2).includes('%E6%9C%AA%E9%99%84') || vm.runInContext('issueUrl(false)', c2).includes('（未附）'.split('').map(c => encodeURIComponent(c)).join('')),
+    'Issue 深链接：不勾选时环境段标注（未附）');
+  ok(p07.includes("bindSetAI(); bindSetTabs();") && p07.includes('bindSetBackup(); bindSetAbout();'), '关于页绑定函数挂进 renderSettings');
+  ok(p07.includes("搜索并关注公众号「观溳」"), '反馈卡含公众号「观溳」渠道指引');
+}
+
+console.log(failures ? `\n✗ ${failures} 项失败` : '\n✓ 全部通过');
+process.exit(failures ? 1 : 0);

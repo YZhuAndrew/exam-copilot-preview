@@ -1,0 +1,92 @@
+<script>
+/* ================================================================
+ * 模块五：素材库（申论通用，带标签）
+ * ================================================================ */
+let MAT_STATE = { q:'', tag:'' };
+
+function renderMaterials(){
+  const v=$('#view-materials');
+  const all=getMaterials();
+  /* 标签统计 */
+  const tagCount={};
+  for(const m of all) (m.tags||[]).forEach(t=>tagCount[t]=(tagCount[t]||0)+1);
+  const tags=Object.entries(tagCount).sort((a,b)=>b[1]-a[1]);
+  /* 过滤 */
+  let list=all;
+  if(MAT_STATE.tag) list=list.filter(m=>(m.tags||[]).includes(MAT_STATE.tag));
+  if(MAT_STATE.q){ const k=MAT_STATE.q.toLowerCase();
+    list=list.filter(m=>(m.text||'').toLowerCase().includes(k)||(m.src||'').toLowerCase().includes(k)
+      ||(m.tags||[]).some(t=>String(t).toLowerCase().includes(k))); }
+  v.innerHTML=`<div class="cols">
+    <div class="card">
+      <h3>${ic('gem')} 素材库 <span class="tag">${all.length} 条</span>
+        <span class="small muted" style="font-weight:400">申论亮点金句一站收集，评分中的亮点可一键收藏</span></h3>
+      <label class="field"><b>新增素材</b>
+        <textarea id="matIn" style="min-height:64px" placeholder="输入好词好句 / 政策表述 / 金句…"></textarea></label>
+      <div class="row">
+        <input type="text" class="grow" id="matTags" placeholder="标签（用逗号分隔），如：申论, 开头金句" style="max-width:420px">
+        <button class="btn primary" id="matAdd">添加</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row" style="margin-bottom:8px">
+        <input type="text" id="matSearch" class="grow" placeholder="搜索素材内容 / 来源 / 标签…" value="${esc(MAT_STATE.q)}" style="max-width:420px">
+        <button class="btn" id="matExport">${ic('download')} 导出全部 .md</button>
+      </div>
+      <div>
+        <span class="mttag ${!MAT_STATE.tag?'sel':''}" data-mattag="">全部（${all.length}）</span>
+        ${tags.map(([t,n])=>`<span class="mttag ${MAT_STATE.tag===t?'sel':''}" data-mattag="${esc(t)}">${esc(t)}（${n}）</span>`).join('')}
+      </div>
+      <div style="margin-top:10px">
+        ${list.length?list.map(x=>`
+        <div class="matitem">
+          <div style="display:flex;gap:8px;align-items:flex-start">
+            <div style="flex:1">
+              <div class="tx">${esc(x.text)}</div>
+              <div class="small muted">${esc(x.src||'手动添加')} · ${fmtT(x.at)}</div>
+            </div>
+            <button class="btn sm" data-matcopy="${esc(x.id)}">${ic('copy')} 复制</button>
+            <button class="btn sm danger" data-matdel="${esc(x.id)}">${ic('trash-2')} 删除</button>
+          </div>
+          <div>${(x.tags||[]).map(t=>`<span class="mttag" data-mattag="${esc(t)}">#${esc(t)}</span>`).join('')}</div>
+        </div>`).join('')
+        :'<div class="empty small">暂无素材。可在申论点评中点「收藏」，或在此手动添加。</div>'}
+      </div>
+    </div></div>`;
+  const add=()=>{
+    const txt=$('#matIn').value.trim(); if(!txt){ toast('请输入素材内容',true); return; }
+    const tg=$('#matTags').value.split(/[,，、\s]+/).map(s=>s.trim().replace(/^#/,'')).filter(Boolean);
+    addMaterial(txt,'手动添加',tg); toast('已添加'+(tg.length?'（标签：'+tg.join('、')+'）':''));
+    renderMaterials();
+  };
+  $('#matAdd').onclick=add;
+  $('#matSearch').oninput=debounce(e=>{ MAT_STATE.q=e.target.value; renderMaterials();
+    setTimeout(()=>{const s=$('#matSearch'); if(s){s.focus();s.setSelectionRange(s.value.length,s.value.length);}},0); },500);
+  $$('[data-mattag]').forEach(el=>el.onclick=()=>{ MAT_STATE.tag=el.dataset.mattag; renderMaterials(); });
+  $$('[data-matdel]').forEach(b=>b.onclick=()=>{
+    const all=getMaterials(); const idx=all.findIndex(x=>x.id===b.dataset.matdel);
+    if(idx<0) return; const m=all[idx];
+    saveMaterials(all.filter(x=>x.id!==m.id)); renderMaterials();
+    toastUndo('已删除素材',()=>{ const cur=getMaterials(); cur.splice(Math.min(idx,cur.length),0,m);
+      saveMaterials(cur); renderMaterials(); });
+  });
+  $$('[data-matcopy]').forEach(b=>b.onclick=async()=>{
+    const m=getMaterials().find(x=>x.id===b.dataset.matcopy); if(!m)return;
+    try{ await navigator.clipboard.writeText(m.text); toast('已复制到剪贴板'); }
+    catch(_){ const ta=document.createElement('textarea'); ta.value=m.text; document.body.appendChild(ta);
+      ta.select(); try{document.execCommand('copy');toast('已复制');}catch(e2){toast('复制失败，请手动选择文本',true);} ta.remove(); }
+  });
+  $('#matExport').onclick=()=>{
+    const all2=getMaterials(); if(!all2.length){ toast('暂无素材可导出',true); return; }
+    const byTag={};
+    for(const m of all2){ const key=(m.tags||[]).join('/')||'未分类'; (byTag[key]=byTag[key]||[]).push(m); }
+    let md='# 备考素材库\n\n';
+    for(const [t,ms] of Object.entries(byTag)){
+      md+='## '+t+'（'+ms.length+'条）\n\n';
+      for(const m of ms) md+='- '+m.text.replace(/\n/g,' ')+'  \n  <sub>'+(m.src||'')+' · '+fmtT(m.at)+'</sub>\n';
+      md+='\n';
+    }
+    download('备考素材库-'+todayStr()+'.md',md,'text/markdown');
+  };
+}
+</script>

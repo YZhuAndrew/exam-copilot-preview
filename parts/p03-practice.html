@@ -1,0 +1,1269 @@
+<script>
+/* ================================================================
+ * 模块一：客观题练习（键盘操作 · 题目导航 · 答题判分）
+ * 题库导入与管理已独立为「题库管理」模块（p03b-banks.html）
+ * ================================================================ */
+let PRAC = null;           /* {list, idx, results:[{qid,ok,userAns}|hole], startAt, label, done} */
+let SEL = new Set();       /* 当前多选题已选字母 */
+
+/* 题干/选项局部字号（只作用于题目内容，不影响页面其他部分），档位与状态记忆 */
+const QZ_STEPS=[0.85,1,1.15,1.3,1.5,1.75];
+function pracFont(){ return (SETTINGS.display||{}).pracFont||1; }
+function stepPracFont(dir){
+  let i=QZ_STEPS.indexOf(pracFont()); if(i<0) i=1;
+  i=Math.max(0,Math.min(QZ_STEPS.length-1,i+dir));
+  SETTINGS.display={...(SETTINGS.display||{}),pracFont:QZ_STEPS[i]}; saveSettings();
+}
+
+/* ---------------- 题目难度 / 收藏 / 笔记 ---------------- */
+const DIFF_NAMES={1:'简单',2:'中等',3:'困难'};
+/* 难度只认 0-3：该字段可随导入进入题库，实测任意字符串会借 class 属性注入，渲染前一律钳制 */
+function diffOf(q){ return Math.min(3,Math.max(0,Math.round(+q.diff||0))); }
+/* 收藏夹标签筛选（空=全部）：与出题筛选一起记忆在 SETTINGS.pracSel */
+let FAVTAG=((typeof SETTINGS!=='undefined'&&SETTINGS.pracSel)||{}).favtag||'';
+/* 收藏夹筛选（题库/条线/题型，存 SETTINGS.favSel 持久化）与勾选（会话级） */
+let FSEL=(()=>{ const s=((typeof SETTINGS!=='undefined'&&SETTINGS.favSel)||{});
+  return { bank:String(s.bank||''), line:String(s.line||''), type:String(s.type||'') }; })();
+let FSELQ=new Set();
+function favSelSave(){ SETTINGS.favSel={bank:FSEL.bank,line:FSEL.line,type:FSEL.type}; saveSettings(); }
+
+/* ---------------- 多选下拉筛选（题库/条线/题型，空集合=全部） ----------------
+ * MS[key]=Set；初始值从 SETTINGS.pracSel 还原（刷新/返回后不跳回默认），
+ * 变更经 pracSelSave() 写回 SETTINGS。MS_META[key]={allLabel,items,onChange}
+ * 用法：渲染时 mselField(key,allLabel,items,onChange) → 绑定时 mselBind(key) */
+const MS=(()=>{ const s=((typeof SETTINGS!=='undefined'&&SETTINGS.pracSel)||{});
+  return { bank:new Set(s.banks||[]), line:new Set(s.lines||[]), type:new Set(s.types||[]), shufOpts:s.shuf!==false }; })();
+const MS_META={};
+/* 把当前出题筛选与选择写入 SETTINGS（题库/条线/题型/难度/题量/乱序/出题模式/出题筛选/收藏标签） */
+function pracSelSave(){
+  SETTINGS.pracSel={ banks:[...MS.bank], lines:[...MS.line], types:[...MS.type], shuf:MS.shufOpts!==false,
+    diff:$('#pDiff')?$('#pDiff').value:'', count:$('#pCount')?$('#pCount').value:'20',
+    mode:$('#pMode')?$('#pMode').value:'rand', filt:$('#pFilt')?$('#pFilt').value:'', favtag:FAVTAG||'' };
+  saveSettings();
+}
+/* 出题模式/出题筛选拆分迁移：旧版单下拉把筛选类取值（new/wrong/due/fav）存在 mode 里，
+ * 拆分后这类值归入 filt、mode 复位为随机；新数据（mode∈rand/seq/wrong-first）原样透传 */
+function pracSelSplitMode(m,f){
+  return (m==='new'||m==='wrong'||m==='due'||m==='fav') ? ['rand',m] : [m||'rand', f||''];
+}
+/* 恢复下拉选择：值不在选项里时回退默认（题库被删等场景） */
+function restoreSel(el,v,def){
+  if(!el) return;
+  const has=x=>x!=null&&[...el.options].some(o=>o.value===x);
+  if(has(v)) el.value=v; else if(has(def)) el.value=def;
+}
+function mselText(key){
+  const meta=MS_META[key], set=MS[key];
+  if(!set.size){
+    const total=meta.items.reduce((n,it)=>n+(it.count||0),0);
+    return meta.allLabel+(total&&meta.showTotal?`（共 ${total} 题）`:'');
+  }
+  const picked=meta.items.filter(it=>set.has(it.v));
+  if(picked.length===1) return picked[0].label+(picked[0].count?`（${picked[0].count} 题）`:'');
+  return picked.length<=3 ? picked.map(it=>it.label).join('、') : `已选 ${picked.length} 项`;
+}
+function mselHtml(key){
+  const meta=MS_META[key], set=MS[key];
+  const allOn=!set.size;
+  return `<div class="msel" data-msel="${key}">
+    <button type="button" class="msel-btn" aria-haspopup="listbox" aria-expanded="false"><span class="tx">${esc(mselText(key))}</span>${ic('chevron-down')}</button>
+    <div class="msel-pop" role="listbox">
+      <div class="msel-item${allOn?' sel':''}" data-msall role="option" aria-selected="${allOn}"><span class="cbx">${allOn?ic('check'):''}</span><span style="flex:1">${esc(meta.allLabel)}</span></div>
+      ${meta.items.map(it=>`<div class="msel-item${set.has(it.v)?' sel':''}" data-msv="${esc(it.v)}" role="option" aria-selected="${set.has(it.v)}"><span class="cbx">${set.has(it.v)?ic('check'):''}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.label)}</span>${it.count?`<span class="muted small" style="flex:0 0 auto">${it.count} 题</span>`:''}</div>`).join('')}
+    </div></div>`;
+}
+function mselField(key, allLabel, items, onChange){
+  MS_META[key]={allLabel, items:items||[], onChange, showTotal:key==='bank'};
+  return mselHtml(key);
+}
+function mselBind(key){
+  const root=document.querySelector(`[data-msel="${key}"]`); if(!root) return;
+  const btn=root.querySelector('.msel-btn');
+  const setExp=on=>btn.setAttribute('aria-expanded',on?'true':'false');
+  /* preventDefault：组件在 label.field 内，真实点击的 label 默认行为会把 click 转发给按钮导致弹层误合 */
+  btn.onclick=e=>{ e.preventDefault(); e.stopPropagation();
+    const was=root.classList.contains('open');
+    $$('.msel.open').forEach(m=>{ m.classList.remove('open'); const b=m.querySelector('.msel-btn'); if(b) b.setAttribute('aria-expanded','false'); });
+    if(!was){ root.classList.add('open'); setExp(true); fitMselPop(root); } };
+  root.querySelectorAll('.msel-item').forEach(el=>el.onclick=e=>{
+    e.preventDefault(); e.stopPropagation();
+    const set=MS[key];
+    if(el.dataset.msall!==undefined) set.clear();
+    else { const v=el.dataset.msv; set.has(v)?set.delete(v):set.add(v); }
+    mselRefresh(key);
+    if(MS_META[key].onChange) MS_META[key].onChange();
+  });
+}
+/* 弹层贴着触发按钮左缘展开，宽度上限按「按钮左缘到屏幕右缘」现算。
+ * 样式表里的 100vw 扣不掉按钮自身的左偏移：手机放大到 140% 时弹层仍超出屏幕右缘 30px（实测）。
+ * getBoundingClientRect 在 body 缩放下返回的是缩放后的坐标，先除回缩放倍数，再与本地像素比 */
+function fitMselPop(root){
+  const pop=root.querySelector('.msel-pop'); if(!pop) return;
+  const z=parseFloat((SETTINGS.display&&SETTINGS.display.zoom)||1)||1;
+  const room=(document.documentElement.clientWidth-root.getBoundingClientRect().left)/z-10;
+  pop.style.maxWidth=Math.round(Math.max(160,Math.min(320,room))*10)/10+'px';
+}
+/* 就地刷新按钮文本与勾选态（不重建弹层，保留滚动位置）；选满仍显示名字列表，点「全部」项才清空 */
+function mselRefresh(key){
+  const root=document.querySelector(`[data-msel="${key}"]`); if(!root) return;
+  const set=MS[key];
+  const allOn=!set.size;
+  root.querySelector('.msel-btn .tx').textContent=mselText(key);
+  root.querySelectorAll('.msel-item').forEach(el=>{
+    const on = el.dataset.msall!==undefined ? allOn : set.has(el.dataset.msv);
+    el.classList.toggle('sel',on);
+    el.querySelector('.cbx').innerHTML=on?ic('check'):'';
+  });
+}
+/* 点组件外关闭所有弹层 */
+document.addEventListener('mousedown',e=>{
+  if(!e.target.closest || !e.target.closest('.msel'))
+    $$('.msel.open').forEach(m=>{ m.classList.remove('open'); const b=m.querySelector('.msel-btn'); if(b) b.setAttribute('aria-expanded','false'); });
+});
+/* 弹层键盘操作：Esc 关闭（焦点回按钮），↑↓ 高亮选项，Enter/空格 勾选 */
+document.addEventListener('keydown',e=>{
+  const open=$$('.msel.open'); if(!open.length) return;
+  const root=open[open.length-1];
+  if(e.key==='Escape'){
+    root.classList.remove('open');
+    const b=root.querySelector('.msel-btn'); if(b){ b.setAttribute('aria-expanded','false'); b.focus(); }
+    e.preventDefault(); return;
+  }
+  const items=[...root.querySelectorAll('.msel-item')]; if(!items.length) return;
+  let i=items.findIndex(el=>el.classList.contains('hl'));
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+    e.preventDefault();
+    i=e.key==='ArrowDown'?(i+1)%items.length:(i<=0?items.length-1:i-1);
+    items.forEach(el=>el.classList.remove('hl'));
+    items[i].classList.add('hl');
+    items[i].scrollIntoView({block:'nearest'});
+  }else if((e.key==='Enter'||e.key===' ')&&i>=0){
+    e.preventDefault(); items[i].click();
+  }
+});
+/* 按当前题库选择算条线选项（题库未选=全部题库）；并剔除已不存在的条线选择 */
+function lineItemsOf(){
+  const bankIds=[...MS.bank].filter(id=>BANKS.some(b=>b.id===id));
+  let pool=allQuestions();
+  if(bankIds.length) pool=pool.filter(q=>bankIds.includes(q.bankId));
+  const cnt={};
+  pool.forEach(q=>{ if(q.line) cnt[q.line]=(cnt[q.line]||0)+1; });
+  return Object.keys(cnt).sort().map(l=>({v:l,label:l,count:cnt[l]}));
+}
+function refillLineMsel(){
+  const items=lineItemsOf();
+  const vs=new Set(items.map(i=>i.v));
+  MS.line=new Set([...MS.line].filter(v=>vs.has(v)));
+  MS_META.line.items=items;
+  const root=document.querySelector('[data-msel="line"]');
+  if(root){ root.outerHTML=mselHtml('line'); mselBind('line'); }
+}
+function diffBtnHtml(q){
+  const d=diffOf(q);
+  return `<span class="diffbtn d${d}" data-qdiff="1" title="点击调整难度（当前：${d?DIFF_NAMES[d]:'未设置'}）">`
+    +`<span class="bars"><i></i><i></i><i></i></span>${d?DIFF_NAMES[d]:'难度'}</span>`;
+}
+/* 难度点击循环 未设置→简单→中等→困难；同步题库本体并保存（saveBanks 会触发重渲染，副本要先更新） */
+function cycleQDiff(qid){
+  const ref=findQRef(qid); if(!ref) return;
+  const nd=(ref.diff||0)%3+1;
+  ref.diff=nd;
+  if(PRAC&&PRAC.list) PRAC.list.forEach(x=>{ if(x.uid===qid) x.diff=nd; });
+  /* keepView：答题中途点难度不整页重渲（原先触发 renderPractice 滚回页顶），只就地换胶囊 */
+  saveBanks(true);
+  const qd=$('[data-qdiff]');
+  if(qd&&PRAC&&PRAC.list[PRAC.idx]&&PRAC.list[PRAC.idx].uid===qid){
+    qd.outerHTML=diffBtnHtml(nd);
+    const nq=$('[data-qdiff]'); if(nq) nq.onclick=()=>cycleQDiff(qid);
+  }
+  toast('难度已设为「'+DIFF_NAMES[nd]+'」');
+}
+function toggleFav(qid){
+  if(FAVS[qid]){ delete FAVS[qid]; saveFavs(); toast('已取消收藏'); return false; }
+  FAVS[qid]={tags:[],at:Date.now()}; saveFavs(); toast('已收藏，可在题目下方打标签'); return true;
+}
+function addFavTag(qid,t){
+  const f=FAVS[qid]; if(!f) return;
+  t=String(t||'').trim().slice(0,12); if(!t) return;
+  f.tags=f.tags||[];
+  if(!f.tags.includes(t)){ f.tags.push(t); saveFavs(); }
+  const q=PRAC&&PRAC.list?PRAC.list[PRAC.idx]:null;
+  if(q&&q.uid===qid) refreshQTagsRow(q);
+}
+function removeFavTag(qid,i){
+  const f=FAVS[qid]; if(!f||!(f.tags||[])[i]) return;
+  f.tags.splice(i,1); saveFavs();
+  const q=PRAC&&PRAC.list?PRAC.list[PRAC.idx]:null;
+  if(q&&q.uid===qid) refreshQTagsRow(q);
+}
+function qTagsHtml(q){
+  const f=FAVS[q.uid]; if(!f) return '';
+  const tags=f.tags||[];
+  return `<div class="qtags" id="qtags">${ic('tags')}${tags.map((t,i)=>
+    `<span class="qtag">${esc(t)}<button data-qtagdel="${i}" title="移除标签">${ic('x')}</button></span>`).join('')}`
+    +`<input class="tagin" id="tagIn" list="favTagList" placeholder="+ 标签 回车" maxlength="12">`
+    +`<datalist id="favTagList">${allFavTags().map(t=>`<option value="${esc(t)}">`).join('')}</datalist></div>`;
+}
+function bindQTags(q){
+  const inp=$('#tagIn'); if(!inp) return;
+  inp.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); addFavTag(q.uid,inp.value); } };
+  $$('[data-qtagdel]').forEach(b=>b.onclick=()=>removeFavTag(q.uid,+b.dataset.qtagdel));
+}
+/* 只更新标签行（不打断正在进行的选题/笔记输入） */
+function refreshQTagsRow(q){
+  const row=$('#qtags');
+  if(!row){ const m=$('#qmeta'); if(m&&FAVS[q.uid]){ m.insertAdjacentHTML('afterend',qTagsHtml(q)); bindQTags(q); } return; }
+  row.outerHTML=qTagsHtml(q); bindQTags(q);
+}
+/* 收藏星标就地更新（不整体重渲染） */
+function refreshFavUi(q){
+  const btn=$('#qFav'); if(!btn) return;
+  const on=!!FAVS[q.uid];
+  btn.classList.toggle('on',on);
+  btn.title=on?'取消收藏（F）':'收藏本题（F）';
+  if(on){ if(!$('#qtags')){ const m=$('#qmeta'); if(m) m.insertAdjacentHTML('afterend',qTagsHtml(q)); } }
+  else { const row=$('#qtags'); if(row) row.remove(); }
+  if(on) bindQTags(q);
+}
+/* 笔记：文字笔记 + 解析划线摘录（卡片默认收起——答题时防剧透，切题自动重新收起） */
+let NOTE_OPEN=false, NOTE_OPEN_UID=null;
+function ensureNote(qid){
+  if(!NOTES[qid]||typeof NOTES[qid]!=='object') NOTES[qid]={text:'',clips:[]};
+  if(!Array.isArray(NOTES[qid].clips)) NOTES[qid].clips=[];
+  return NOTES[qid];
+}
+function addNoteClip(qid,text){
+  const n=ensureNote(qid);
+  text=String(text||'').trim().slice(0,600);
+  if(!text) return false;
+  if(n.clips.some(c=>c.text===text)){ toast('这段已在笔记里',true); return false; }
+  n.clips.push({text,at:Date.now()}); n.at=Date.now(); saveNotes();
+  /* 局部刷新：解析划线 + 笔记摘录列表 */
+  /* 摘录是从显示中的解析里选的（乱序时字母已映射），刷新划线也要用同一映射的文本去匹配 */
+  const ab=$('#ansBody'); const _qq=qOf(qid); if(ab&&_qq) ab.innerHTML=clipWrap(dispQOf(_qq,(PRAC&&PRAC.perms)?PRAC.perms[PRAC.idx]:null),n.clips);
+  const nc=$('#noteClips'); if(nc) nc.innerHTML=noteClipsHtml(qOf(qid));
+  bindNoteClips(qid);
+  toast('已摘录到笔记');
+  return true;
+}
+function delNoteClip(qid,i){
+  const n=NOTES[qid]; if(!n||!n.clips||!n.clips[i]) return;
+  n.clips.splice(i,1); n.at=Date.now(); saveNotes();
+  /* 摘录是从显示中的解析里选的（乱序时字母已映射），刷新划线也要用同一映射的文本去匹配 */
+  const ab=$('#ansBody'); const _qq=qOf(qid); if(ab&&_qq) ab.innerHTML=clipWrap(dispQOf(_qq,(PRAC&&PRAC.perms)?PRAC.perms[PRAC.idx]:null),n.clips);
+  const nc=$('#noteClips'); if(nc) nc.innerHTML=noteClipsHtml(qOf(qid));
+  bindNoteClips(qid);
+}
+function bindNoteClips(qid){
+  $$('[data-clipdel]').forEach(b=>b.onclick=()=>delNoteClip(qid,+b.dataset.clipdel));
+}
+function qOf(qid){ return (PRAC&&PRAC.list)?(PRAC.list.find(x=>x.uid===qid)||PRAC.list[PRAC.idx]):null; }
+function noteClipsHtml(q){
+  const clips=((NOTES[q.uid]||{}).clips)||[];
+  return clips.map((c,i)=>`<div class="noteclip">${ic('highlighter')}<span style="flex:1">${esc(c.text)}</span>`
+    +`<button class="cl-x" data-clipdel="${i}" title="删除这条摘录">${ic('x')}</button></div>`).join('');
+}
+function noteCardHtml(q){
+  const n=NOTES[q.uid]||{};
+  const clipN=(n.clips||[]).length, hasText=!!(n.text&&n.text.trim());
+  const badge=clipN?`<span class="tag gold">${ic('highlighter')} 摘录 ${clipN}</span>`
+    :(hasText?'<span class="tag gold">有笔记</span>':'');
+  if(!NOTE_OPEN) return `<div class="card" id="noteCard">
+    <div style="display:flex;align-items:center;gap:8px">
+      <h3 style="margin:0;flex:1">${ic('sticky-note')} 我的笔记 ${badge}</h3>
+      <button class="btn sm ghost" id="noteFold">展开 ${ic('chevron-down')}</button>
+    </div>
+    <div class="small muted" style="margin-top:6px">答题时默认收起，点「展开」查看笔记与摘录。</div>
+  </div>`;
+  return `<div class="card" id="noteCard">
+    <div style="display:flex;align-items:center;gap:8px">
+      <h3 style="margin:0;flex:1">${ic('sticky-note')} 我的笔记</h3>
+      <button class="btn sm ghost" id="noteFold">收起 ${ic('chevron-up')}</button>
+    </div>
+    <textarea id="qNote" class="noteta" style="margin-top:10px" placeholder="答题心得、记忆口诀、易错点…（自动保存）">${esc(n.text||'')}</textarea>
+    <div id="noteClips">${noteClipsHtml(q)}</div>
+    <div class="small muted" style="margin-top:6px">笔记与摘录只存在本机，随题目一起保留。</div>
+  </div>`;
+}
+/* 解析文本按已摘录片段划线（重叠片段只标记先加入的；找不到位置的片段跳过） */
+function clipWrap(q,clips){
+  const text=String((q&&q.analysis)||'');
+  if(!clips||!clips.length||!text) return esc(text);
+  const marks=[];
+  for(const c of clips){
+    const t=String(c.text||''); if(!t) continue;
+    let i=text.indexOf(t);
+    while(i>=0 && marks.some(m=>i<m.end&&m.start<i+t.length)) i=text.indexOf(t,i+1);
+    if(i>=0) marks.push({start:i,end:i+t.length});
+  }
+  if(!marks.length) return esc(text);
+  marks.sort((a,b)=>a.start-b.start);
+  let out='',pos=0;
+  for(const m of marks){
+    if(m.start<pos) continue;
+    out+=esc(text.slice(pos,m.start))+'<span class="clipmark">'+esc(text.slice(m.start,m.end))+'</span>';
+    pos=m.end;
+  }
+  return out+esc(text.slice(pos));
+}
+/* 在解析里选中文字后弹出「摘录到笔记」浮钮 */
+document.addEventListener('mousedown',e=>{
+  const b=$('#clipBtn'); if(b&&!b.contains(e.target)) b.remove();
+});
+document.addEventListener('mouseup',e=>{
+  if(e.target.closest && e.target.closest('#clipBtn')) return;
+  const old=$('#clipBtn'); if(old) old.remove();
+  if(!PRAC||PRAC.done) return;
+  const vp=$('#view-practice'); if(!vp||!vp.classList.contains('on')) return;
+  if(!PRAC.results[PRAC.idx]) return;                    /* 只在已作答（解析可见）时可用 */
+  const sel=window.getSelection();
+  const txt=sel?String(sel.toString()).trim():'';
+  if(!txt||txt.length<2||!sel.rangeCount) return;
+  const rg=sel.getRangeAt(0);
+  const anc=rg.commonAncestorContainer.nodeType===1?rg.commonAncestorContainer:rg.commonAncestorContainer.parentNode;
+  if(!anc||!anc.closest||!anc.closest('.analysis,.qa-aibody')) return;
+  const rect=rg.getBoundingClientRect();
+  if(!rect||(!rect.width&&!rect.height)) return;
+  const b=document.createElement('button');
+  b.id='clipBtn'; b.className='clipbtn'; b.innerHTML=ic('highlighter')+' 摘录到笔记';
+  b.style.left=Math.max(8,Math.min(rect.left,innerWidth-150))+'px';
+  b.style.top=Math.min(rect.bottom+8,innerHeight-40)+'px';
+  b.addEventListener('mousedown',ev=>{ ev.preventDefault(); ev.stopPropagation(); });   /* 保住选区 */
+  b.onclick=()=>{ const s=window.getSelection(); const t=s?String(s.toString()).trim():'';
+    b.remove(); if(!t) return; const q=PRAC.list[PRAC.idx]; if(q) addNoteClip(q.uid,t); };
+  document.body.appendChild(b);
+});
+
+/* ============ AI 问答（入口在答案解析卡，窗口显示在题目卡正下方） ============ */
+const QA_CHIPS=['这道题的考点是什么？','为什么其他选项不对？','用通俗的例子再讲一遍','帮我编个记忆口诀'];
+let QA_OPEN=null, QA_BUSY=false, QA_OPEN_UID=null;   /* 展开态三态：null=自动(有历史就开) / true=强制开 / false=强制收起；切题复位为自动 */
+function qaHist(qid){ const a=AIQA[qid]; return (a&&Array.isArray(a.msgs))?a.msgs:[]; }
+function qaIsOpen(q){ return QA_OPEN!==null ? QA_OPEN : qaHist(q.uid).length>0; }
+function qaAnsText(q){
+  if(q.type==='judge') return String(q.ans);
+  return String(q.ans||'').split('').map(ch=>(q.opts||[])[ch.charCodeAt(0)-65]).filter(Boolean).join('；')||String(q.ans||'');
+}
+function qaMsgHtml(m,i){
+  if(m.role==='user') return '<div class="qa-msg qa-user">'+esc(m.text)+'</div>';
+  return '<div class="qa-msg qa-ai"><div class="aiout qa-aibody"><div class="md">'+mdToHtml(m.text)+'</div></div>'
+    +'<div class="qa-actions"><button class="qa-notebtn" data-qanote="'+i+'">'+ic('notebook-pen')+' 全部入笔记</button>'
+    +'<span class="qa-hint">选中回答文字可摘录进笔记</span></div></div>';
+}
+function qaMsgsHtml(q){
+  const hist=qaHist(q.uid);
+  if(!hist.length) return '<div class="empty small" style="padding:8px 4px">就本题向 AI 追问（试试下面的快捷提问），回答可整段或划选放入笔记。</div>';
+  return hist.map(qaMsgHtml).join('');
+}
+function aiqaCardHtml(q,answered){
+  if(!answered) return '';
+  const hist=qaHist(q.uid), open=qaIsOpen(q);
+  if(!open) return '<div class="card" id="aiqaCard"><div style="display:flex;align-items:center;gap:8px">'
+    +'<h3 style="margin:0;flex:1">'+ic('message-square')+' AI 问答'
+    +(hist.length?' <span class="tag blue">'+ic('message-square')+' 对话 '+hist.length+'</span>':'')+'</h3>'
+    +'<button class="btn sm ghost" id="qaFold">展开 '+ic('chevron-down')+'</button></div>'
+    +'<div class="small muted" style="margin-top:6px">'+(hist.length
+      ?'有 '+hist.length+' 条历史对话（已收起防剧透），点「展开」继续追问。'
+      :'针对本题向 AI 追问，回答可放入笔记。')+'</div></div>';
+  return '<div class="card" id="aiqaCard"><div style="display:flex;align-items:center;gap:8px">'
+    +'<h3 style="margin:0;flex:1">'+ic('message-square')+' AI 问答</h3>'
+    +(qaHist(q.uid).length?'<button class="btn sm ghost" id="qaClear">清空对话</button>':'')
+    +'<button class="btn sm ghost" id="qaFold">收起 '+ic('chevron-up')+'</button></div>'
+    +'<div id="qaMsgs" class="qa-msgs" style="margin-top:10px">'+qaMsgsHtml(q)+'</div>'
+    +'<div class="qa-chips">'+QA_CHIPS.map(c=>'<button class="qa-chip" data-qachip="'+esc(c)+'">'+esc(c)+'</button>').join('')+'</div>'
+    +'<div class="qa-inrow"><input id="qaInput" placeholder="就本题问点什么…（Enter 发送）" autocomplete="off">'
+    +'<button class="btn sm primary" id="qaSend">'+ic('sparkles')+' 发送</button></div></div>';
+}
+function bindAiqa(q){
+  const fold=$('#qaFold'); if(fold) fold.onclick=()=>{ QA_OPEN=!qaIsOpen(q); renderQuestion(true);
+    if(qaIsOpen(q)) setTimeout(()=>{ const i=$('#qaInput'); if(i) i.focus(); },0); };
+  const clr=$('#qaClear'); if(clr) clr.onclick=async()=>{ if(!await ecConfirm('清空本题的 AI 问答记录？',{danger:true,okText:'清空'})) return;
+    delete AIQA[q.uid]; saveAiqa(); QA_OPEN=true; renderQuestion(true); toast('已清空本题问答'); };
+  const inp=$('#qaInput');
+  if(inp) inp.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); qaSend(q); } };
+  const send=$('#qaSend'); if(send) send.onclick=()=>qaSend(q);
+  $$('[data-qachip]').forEach(b=>b.onclick=()=>qaSend(q,b.dataset.qachip));
+  $$('[data-qanote]').forEach(b=>b.onclick=()=>qaToNote(q,+b.dataset.qanote,b));
+  const box=$('#qaMsgs'); if(box) box.scrollTop=box.scrollHeight;
+}
+async function qaSend(q,preset){
+  if(QA_BUSY) return;
+  const inp=$('#qaInput');
+  const text=String(preset||'').trim()||((inp&&inp.value)||'').trim();
+  if(!text){ if(inp) inp.focus(); return; }
+  if(!requireAI()) return;
+  QA_BUSY=true;
+  if(inp){ inp.value=''; inp.disabled=true; }
+  const send=$('#qaSend'); if(send){ send.disabled=true; send.innerHTML=ic('loader-circle')+' 思考中'; }
+  /* 乐观渲染：用户消息 + AI 占位气泡先上屏（流式期间切题后这些节点已脱离 DOM，写入无害） */
+  const box0=$('#qaMsgs');
+  const uEl=document.createElement('div'); uEl.className='qa-msg qa-user'; uEl.textContent=text;
+  const aEl=document.createElement('div'); aEl.className='qa-msg qa-ai';
+  aEl.innerHTML='<div class="aiout qa-aibody streaming"><div class="md muted">思考中…</div></div>';
+  if(box0){ box0.appendChild(uEl); box0.appendChild(aEl); box0.scrollTop=box0.scrollHeight; }
+  const body=aEl.querySelector('.qa-aibody');
+  let lastAt=0;
+  const paint=f=>{ if(!body) return; body.innerHTML='<div class="md">'+mdToHtml(f)+'</div>';
+    if(box0) box0.scrollTop=box0.scrollHeight; };
+  /* 上下文：题目信息 + 最近 8 条问答 + 本轮提问 */
+  const p=buildPrompt('qaChat',{ stem:String(q.stem||'').slice(0,1500),
+    opts:(q.opts||[]).map(o=>'- '+o).join('\n')||'（无选项）',
+    ans:qaAnsText(q), analysis:q.analysis?String(q.analysis).slice(0,1200):'（无）' });
+  const msgs=[{role:'system',content:p.system},{role:'user',content:p.user}]
+    .concat(qaHist(q.uid).slice(-8).map(m=>({role:m.role==='ai'?'assistant':'user',content:m.text})))
+    .concat([{role:'user',content:text}]);
+  let ok=false, full='';
+  try{
+    full=await aiChat(msgs,{feat:'qaChat',temperature:0.5,maxTokens:2500,onDelta:(d,f)=>{
+      const now=Date.now(); if(now-lastAt>110){ lastAt=now; paint(f); } }});
+    paint(full); ok=true;
+    const a=AIQA[q.uid]||(AIQA[q.uid]={msgs:[],at:0});
+    a.msgs.push({role:'user',text:text,at:Date.now()},{role:'ai',text:full,at:Date.now()});
+    if(a.msgs.length>40) a.msgs=a.msgs.slice(-40);
+    a.at=Date.now(); saveAiqa();
+  }catch(e){ toast('AI 问答失败：'+e.message,true); }
+  /* 收尾：恢复输入；若仍停留在本题则就地刷新消息区 */
+  QA_BUSY=false;
+  const s2=$('#qaSend'); if(s2){ s2.disabled=false; s2.innerHTML=ic('sparkles')+' 发送'; }
+  const i2=$('#qaInput'); if(i2) i2.disabled=false;
+  if(PRAC&&PRAC.list&&PRAC.list[PRAC.idx]&&PRAC.list[PRAC.idx].uid===q.uid){
+    const box2=$('#qaMsgs');
+    if(box2){ box2.innerHTML=qaMsgsHtml(q); box2.scrollTop=box2.scrollHeight; }
+    bindAiqa(q);
+    if(ok&&i2) i2.focus();
+  }
+}
+function qaToNote(q,idx,btn){
+  const hist=qaHist(q.uid), m=hist[idx];
+  if(!m||m.role!=='ai') return;
+  const prev=(idx>0&&hist[idx-1]&&hist[idx-1].role==='user')?hist[idx-1].text:'';
+  const t=new Date(m.at||Date.now());
+  const stamp=(t.getMonth()+1)+'-'+t.getDate()+' '+String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0');
+  const block='【AI 问答 · '+stamp+'】\n问：'+prev+'\n答：'+String(m.text||'').slice(0,8000);
+  const n=ensureNote(q.uid);
+  if(n.text.includes(block.slice(0,60))){ toast('这条回答已在笔记里',true); return; }
+  n.text=(n.text?n.text.replace(/\s+$/,'')+'\n\n':'')+block;
+  n.at=Date.now(); saveNotes();
+  const ta=$('#qNote'); if(ta) ta.value=n.text;
+  if(btn){ btn.disabled=true; btn.classList.add('done'); btn.innerHTML=ic('check')+' 已入笔记'; }
+  toast('已放入我的笔记');
+}
+
+/* ---------------- 题目编辑（修正题库错题：题干/选项/答案/解析/条线） ----------------
+ * 面板是临时 DOM（.qeditpanel），不走全量重渲染；练习页编辑态存 QEDIT 跨 re-render 保留草稿。
+ * 保存经 findQRef 直改题库本体（qid 不变→统计/FSRS/收藏/错题本自动跟随），练习会话副本同步；
+ * 原值闭包备份 + toastUndo 撤销。组件放 p03：p03b/p04 复用（normAnswer 在 p02，先于本片加载） */
+let QEDIT=null;   /* {uid, draft:{type,stem,opts,ans,analysis,line}|null} draft=null=首次展开，从题目现值取 */
+function qEditDraftOf(q){
+  return { type:q.type==='multi'?'multi':q.type==='judge'?'judge':'single', stem:String(q.stem||''),
+    opts:(q.opts||[]).map(String), ans:String(q.ans||''), analysis:String(q.analysis||''), line:String(q.line||'') };
+}
+/* 编辑红线：题干非空；客观题选项≥2 且答案字母在选项范围内（normAnswer 归一全角/分隔/判断题答案） */
+function qEditValidate(d){
+  if(!String(d.stem||'').trim()) return '题干不能为空';
+  if(d.type==='judge') return normAnswer('judge',d.ans)?null:'判断题答案须为 正确/错误（也认 对/错/√/×）';
+  const opts=(d.opts||[]).map(s=>String(s||'').trim()).filter(Boolean);
+  if(opts.length<2) return '至少要有 2 个选项（每行一个）';
+  const ans=normAnswer(d.type, d.ans);
+  if(!ans) return d.type==='single'?'答案须为一个字母（如 B）':'答案须为 2 个及以上字母（如 ABD）';
+  if(d.type==='multi'&&ans.length<2) return '多选题答案至少 2 个字母（如 ABD）';
+  if([...ans].some(ch=>ch.charCodeAt(0)-65>=opts.length)) return '答案指向不存在的选项（当前共 '+opts.length+' 个选项）';
+  return null;
+}
+/* 应用编辑：改题库本体 + 练习会话副本；返回原值备份（供撤销），题目不存在返回 false。不落库，调用方 saveBanks */
+function qEditApply(d, qid){
+  const ref=findQRef(qid); if(!ref) return false;
+  const backup={ type:ref.type, stem:ref.stem, opts:(ref.opts||[]).slice(), ans:ref.ans, analysis:ref.analysis||'', line:ref.line||'' };
+  const opts=d.type==='judge'?[]:(d.opts||[]).map(s=>String(s||'').trim()).filter(Boolean);
+  ref.type=d.type; ref.stem=String(d.stem).trim(); ref.opts=opts;
+  ref.ans=normAnswer(d.type, d.ans)||ref.ans||'';   /* 归一失败保留原答案，不把没归一成的原文写进库 */
+  ref.analysis=String(d.analysis||'').trim();
+  if(String(d.line||'').trim()) ref.line=String(d.line).trim(); else delete ref.line;
+  if(typeof PRAC!=='undefined'&&PRAC&&PRAC.list) PRAC.list.forEach(x=>{ if(x.uid===qid){
+    x.type=ref.type; x.stem=ref.stem; x.opts=opts.slice(); x.ans=ref.ans; x.analysis=ref.analysis; x.line=ref.line; } });
+  return backup;
+}
+function qEditRestore(qid, backup){
+  const ref=findQRef(qid); if(!ref) return;
+  ref.type=backup.type; ref.stem=backup.stem; ref.opts=backup.opts.slice(); ref.ans=backup.ans;
+  ref.analysis=backup.analysis; ref.line=backup.line;
+  if(typeof PRAC!=='undefined'&&PRAC&&PRAC.list) PRAC.list.forEach(x=>{ if(x.uid===qid){
+    x.type=backup.type; x.stem=backup.stem; x.opts=backup.opts.slice(); x.ans=backup.ans; x.analysis=backup.analysis; x.line=backup.line; } });
+  saveBanks();
+}
+function qEditPanelHtml(q){
+  const d=(typeof QEDIT!=='undefined'&&QEDIT&&QEDIT.uid===q.uid&&QEDIT.draft)?QEDIT.draft:qEditDraftOf(q);
+  const ansPh=d.type==='judge'?'正确 / 错误':d.type==='multi'?'如 ABD':'如 B';
+  return `<div class="qeditpanel" style="margin-top:10px;padding:12px 14px;border:1px solid var(--line2);border-radius:var(--radius-s);background:var(--soft)">
+    <div class="small" style="font-weight:600;margin-bottom:8px">${ic('pencil')} 编辑题目 <span class="muted" style="font-weight:400">修正错题，保存后全应用生效（qid 不变，进度/错题/收藏自动跟随）</span></div>
+    <div class="row">
+      <label class="field" style="min-width:100px;margin-bottom:8px"><b>题型</b>
+        <select data-qef="type"><option value="single"${d.type==='single'?' selected':''}>单选</option><option value="multi"${d.type==='multi'?' selected':''}>多选</option><option value="judge"${d.type==='judge'?' selected':''}>判断</option></select></label>
+      <label class="field" style="min-width:110px;margin-bottom:8px"><b>答案</b><input data-qef="ans" value="${esc(d.ans)}" placeholder="${ansPh}"></label>
+      <label class="field" style="flex:1;min-width:140px;margin-bottom:8px"><b>条线（可空）</b><input data-qef="line" value="${esc(d.line||'')}"></label>
+    </div>
+    <label class="field" style="margin-bottom:8px"><b>题干</b><textarea data-qef="stem" class="noteta">${esc(d.stem)}</textarea></label>
+    <label class="field" data-qefield="opts"${d.type==='judge'?' hidden':''} style="margin-bottom:8px"><b>选项（每行一个，第一行=A）</b><textarea data-qef="opts" class="noteta">${esc(d.opts.join('\n'))}</textarea></label>
+    <label class="field" style="margin-bottom:8px"><b>解析</b><textarea data-qef="analysis" class="noteta">${esc(d.analysis)}</textarea></label>
+    <div style="display:flex;gap:8px"><button class="btn sm primary" data-qesave>${ic('check')} 保存修改</button>
+    <button class="btn sm" data-qecancel>取消</button></div>
+  </div>`;
+}
+/* 绑定一个编辑面板：题型切换就地显隐选项框（值保留），输入时把草稿同步进 QEDIT（练习页 re-render 不丢）；
+ * 保存=校验→qEditApply→saveBanks→撤销 toast；onDone(saved) 由宿主决定刷新方式 */
+function qEditBind(panel, qid, onDone){
+  const g=f=>panel.querySelector(`[data-qef="${f}"]`);
+  const readDraft=()=>({ type:g('type').value, stem:g('stem').value,
+    opts:g('opts').value.split('\n').map(s=>s.trim()).filter(Boolean),
+    ans:g('ans').value, analysis:g('analysis').value, line:g('line').value });
+  g('type').onchange=()=>{
+    const t=g('type').value;
+    const of=panel.querySelector('[data-qefield="opts"]'); if(of) of.hidden=(t==='judge');
+    g('ans').placeholder=t==='judge'?'正确 / 错误':t==='multi'?'如 ABD':'如 B';
+  };
+  panel.addEventListener('input',()=>{ if(typeof QEDIT!=='undefined'&&QEDIT&&QEDIT.uid===qid) QEDIT.draft=readDraft(); });
+  panel.querySelector('[data-qecancel]').onclick=()=>onDone(false);
+  panel.querySelector('[data-qesave]').onclick=()=>{
+    const d=readDraft();
+    const err=qEditValidate(d);
+    if(err){ toast(err,true); return; }
+    const backup=qEditApply(d,qid);
+    if(backup===false){ toast('题目不存在（可能已被删除）',true); return; }
+    saveBanks();
+    toastUndo('已保存修改',()=>qEditRestore(qid,backup));
+    onDone(true);
+  };
+}
+
+function renderPracticeIfActive(){ if($('#view-practice').classList.contains('on')) renderPractice(); }
+
+/* 按当前筛选条件取题目池（题库/条线/题型多选并集 + 难度单选，diff 为空=不限）；出题与练习进度统计共用 */
+function poolOfFilters(diff){
+  const bankIds=[...MS.bank].filter(id=>BANKS.some(b=>b.id===id));
+  let pool=allQuestions();
+  if(bankIds.length) pool=pool.filter(q=>bankIds.includes(q.bankId));
+  if(MS.line.size) pool=pool.filter(q=>MS.line.has(q.line));
+  if(MS.type.size) pool=pool.filter(q=>MS.type.has(q.type));
+  if(diff) pool=pool.filter(q=>String(q.diff||0)===diff);
+  return pool;
+}
+/* 出题筛选的题源范围（new/wrong/due/fav/''），不改顺序；startPractice 与试卷生成共用（vm 可测） */
+function pracFiltPool(pool,filt){
+  return pool.filter(q=>
+    filt==='new'  ? !QSTAT[q.uid]
+    : filt==='wrong' ? (x=>x&&!x.grad)(WRONG[q.uid])
+    : filt==='due'   ? fsrsIsDue(WRONG[q.uid],Date.now())
+    : filt==='fav'   ? !!FAVS[q.uid] : true);
+}
+/* 出题筛选的人话标签（题库·条线·题型·难度·题源），练习 label 与试卷副题共用（vm 可测） */
+function pracLabel(diff,filt){
+  const TN={single:'单选',multi:'多选',judge:'判断'};
+  const bankIds=[...MS.bank].filter(id=>BANKS.some(b=>b.id===id));
+  const bankLabel = !bankIds.length ? '全部题库'
+    : bankIds.length<=2 ? bankIds.map(id=>(BANKS.find(b=>b.id===id)||{}).name).join('·') : bankIds.length+' 个题库';
+  return bankLabel
+    + (MS.line.size?' · '+[...MS.line].join('·'):'')
+    + (MS.type.size?' · '+[...MS.type].map(t=>TN[t]||t).join('·'):'')
+    + (diff!==''?' · '+({0:'未设难度',1:'简单',2:'中等',3:'困难'})[+diff]:'')
+    + (filt==='fav'?' · 收藏':filt==='new'?' · 未练习':filt==='due'?' · 今日到期':filt==='wrong'?' · 错题':'');
+}
+/* 练习进度行（随题库/条线/题型/难度筛选联动刷新），同时更新「未练习题」筛选选项上的计数 */
+function updatePracProg(){
+  const box=$('#pracProg'); if(!box) return;
+  const pool=poolOfFilters($('#pDiff')?$('#pDiff').value:'');
+  const total=pool.length, done=pool.reduce((n,q)=>n+(QSTAT[q.uid]?1:0),0), left=total-done;
+  const pct=total?Math.round(done/total*100):0;
+  box.innerHTML=`${ic('gauge')} 本筛选练习进度：已练 <b>${done}</b> / ${total} 题（${pct}%）· 未练 <b class="${left?'':'green'}">${left}</b>`
+    +(total?`<span class="bar" style="display:inline-block;vertical-align:middle;width:120px;height:6px;margin-left:8px"><i style="width:${pct}%"></i></span>`:'');
+  /* 驾驶舱风格的进度环与数字（元素仅该风格可见，更新无副作用） */
+  const ring=$('#ssProgRing');
+  if(ring){ ring.style.background=`conic-gradient(var(--primary) 0 ${pct}%, var(--track) ${pct}% 100%)`;
+    const rp=$('#ssProgPct'), rt=$('#ssProgTxt');
+    if(rp) rp.textContent=pct+'%'; if(rt) rt.textContent=done+' / '+total; }
+  const opt=$('#pFilt option[value="new"]'); if(opt) opt.textContent=`未练习题（${left}）`;
+}
+
+function renderPractice(force){
+  pracBarRemove();
+  if(!force && PRAC && !PRAC.done){
+    if(PRAC.idx>=PRAC.list.length) renderPracticeSummary();
+    else renderQuestion();
+    return;
+  }
+  const v=$('#view-practice');
+  v.innerHTML = '';
+  const hasBanks = BANKS.length>0, hasOnBanks = BANKS.some(bankOn);
+  /* 练习配置卡片 */
+  const cfg=document.createElement('div'); cfg.className='card';
+  if(!hasBanks){
+    cfg.innerHTML=`<div class="empty"><div class="em">${ic('notebook-pen')}</div>还没有题库，先到「题库管理」导入。<br>
+      <span class="small">建议把「学习资料/两测题库」里的 xlsx 直接拖进导入框即可。</span>
+      <div style="margin-top:12px"><button class="btn primary" id="goBanks">${ic('folder')} 去导入题库</button></div></div>`;
+  }else if(!hasOnBanks){
+    cfg.innerHTML=`<div class="empty"><div class="em">${ic('folder')}</div>所有题库都已停用。<br>
+      <span class="small">停用的题库不出题，错题本/收藏暂不包含，数据保留；到「题库管理」打开开关即可恢复。</span>
+      <div style="margin-top:12px"><button class="btn primary" id="goBanks">${ic('folder')} 去题库管理开启</button></div></div>`;
+  }else{
+    /* 筛选选项（题库多选后同步清掉已删/已停用题库；条线随题库选择联动并剔除失效选择） */
+    const bankItems=BANKS.filter(bankOn).map(b=>({v:b.id,label:b.name,count:b.questions.length}));
+    MS.bank=new Set([...MS.bank].filter(id=>bankItems.some(i=>i.v===id)));
+    const lv=new Set(lineItemsOf().map(i=>i.v));
+    MS.line=new Set([...MS.line].filter(v=>lv.has(v)));
+    const typeItems=[{v:'single',label:'单选题'},{v:'multi',label:'多选题'},{v:'judge',label:'判断题'}];
+    const wStat = fsrsDueStats(enabledWrongMap(), Date.now());   /* 到期计数只算启用库，与出题池同口径 */
+    setDueBadge(wStat.due);
+    const favCount = allQuestions().filter(q=>FAVS[q.uid]).length;
+    const newCount = poolOfFilters().reduce((n,q)=>n+(QSTAT[q.uid]?0:1),0);
+    cfg.innerHTML=`
+      <h3>${ic('pen-line')} 开始练习</h3>
+      <div class="statstrip">
+        <button class="ss ${wStat.due?'due':''}" data-filt="due" ${wStat.due?'':'disabled'} title="练今日到期的错题（FSRS 到期早的排前面）"><b>${wStat.due}</b><span>今日到期错题</span></button>
+        <button class="ss blue" data-filt="new" ${newCount?'':'disabled'} title="只抽从未作答过的题"><b>${newCount}</b><span>未练习</span></button>
+        <button class="ss blue" data-filt="fav" ${favCount?'':'disabled'} title="只练收藏的题"><b>${favCount}</b><span>收藏</span></button>
+        <div class="ss ringb only-cockpit" title="本筛选练习进度（驾驶舱风格专属）">
+          <div class="dring" id="ssProgRing"><i id="ssProgPct">0%</i></div>
+          <div class="rt"><b id="ssProgTxt">0 / 0</b><span>本筛选已练进度</span></div>
+        </div>
+      </div>
+      <div class="frow g4">
+        <label class="field"><b>题库（可多选）</b>${mselField('bank','全部题库',bankItems,()=>{refillLineMsel();updatePracProg();pracSelSave();})}</label>
+        <label class="field"><b>条线（可多选）</b>${mselField('line','全部',lineItemsOf(),()=>{updatePracProg();pracSelSave();})}</label>
+        <label class="field"><b>题型（可多选）</b>${mselField('type','全部',typeItems,()=>{updatePracProg();pracSelSave();})}</label>
+        <label class="field"><b>出题筛选</b>
+          <select id="pFilt" title="先定题源范围，再按出题模式抽题；今日到期固定按到期时间先后出题">
+            <option value="">全部题目</option>
+            <option value="new">未练习题（${newCount}）</option>
+            <option value="wrong">仅练错题（${wStat.active}）</option>
+            <option value="due">今日到期错题（${wStat.due}）</option>
+            <option value="fav">仅练收藏（${favCount}）</option>
+          </select></label>
+      </div>
+      <div class="frow g4">
+        <label class="field"><b>难度</b>
+          <select id="pDiff"><option value="">全部</option><option value="1">简单</option><option value="2">中等</option><option value="3">困难</option><option value="0">未设置</option></select></label>
+        <label class="field"><b>题量</b>
+          <select id="pCount"><option>10</option><option selected>20</option><option>50</option><option value="all">整库</option></select></label>
+        <label class="field"><b>出题模式</b>
+          <select id="pMode">
+            <option value="rand">随机抽取</option>
+            <option value="seq">顺序练习</option>
+            <option value="wrong-first">错题优先</option>
+          </select></label>
+        <label class="field"><b>选项乱序</b>
+          <label class="field chk" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="pShuf" ${MS.shufOpts!==false?'checked':''} style="width:auto"> 打乱选项顺序</label></label>
+      </div>
+      <div class="frow act">
+        <button class="btn primary lg" id="pStart">开始练习</button>
+        <button class="btn lg" id="pPaper" title="按当前筛选、题量与出题模式生成可打印的测试卷：试卷／答案／试卷＋答案 三种版式，打印或另存为 PDF">${ic('printer')} 生成试卷</button>
+      </div>
+      <div id="pracProg" class="small" style="margin-top:10px"></div>
+      <details class="hintfold"><summary>出题与记分规则说明</summary><div class="hfbody">题库/条线/题型支持多选组合筛选；<b>出题筛选</b>定题源范围（未练习/错题/今日到期/收藏），<b>出题模式</b>定抽题方式（随机/顺序/错题优先），两者可任意组合。以上选择会自动记住（刷新、返回后不重置）；「未练习题」只抽从未作答过的题（答过一次即计入已练，进度随筛选联动）。错题按 FSRS 间隔重复调度：答错次日重现，答对逐步拉长间隔，21 天以上自动毕业归入「已掌握」。支持键盘操作与题目跳转；<b>F</b> 收藏当前题，可打标签。</div></details>
+    `;
+    /* 恢复上次的难度/题量/出题模式与出题筛选（题库/条线/题型已在模块加载时从 SETTINGS 还原）；
+     * 旧版单下拉把筛选类取值存在 mode 里，读取时拆到 filt（pracSelSplitMode） */
+    const psv=(typeof SETTINGS!=='undefined'&&SETTINGS.pracSel)||{};
+    const [mv,fv]=pracSelSplitMode(psv.mode,psv.filt);
+    restoreSel(cfg.querySelector('#pDiff'),psv.diff,'');
+    restoreSel(cfg.querySelector('#pCount'),psv.count,'20');
+    restoreSel(cfg.querySelector('#pMode'),mv,'rand');
+    restoreSel(cfg.querySelector('#pFilt'),fv,'');
+  }
+  /* 首页单栏：练习配置在上、收藏夹在下（题库导入与管理已独立为「题库管理」模块） */
+  v.appendChild(cfg);
+  /* 收藏夹卡片（开始练习下方，有收藏数据即显示，可整体刷新） */
+  if(Object.keys(FAVS).length){
+    const fc=document.createElement('div'); fc.className='card'; fc.id='favCard';
+    v.appendChild(fc); renderFavCard(fc);
+  }
+  bindPracticeStatic();
+}
+
+function bindPracticeStatic(){
+  ['bank','line','type'].forEach(mselBind);
+  const ps=$('#pStart'); if(ps) ps.onclick=startPractice;
+  const pp=$('#pPaper'); if(pp) pp.onclick=paperFromPractice;
+  const pd=$('#pDiff'); if(pd) pd.onchange=()=>{ pracSelSave(); updatePracProg(); };
+  const pm=$('#pMode'); if(pm) pm.onchange=pracSelSave;
+  const pf=$('#pFilt'); if(pf) pf.onchange=pracSelSave;
+  const pc=$('#pCount'); if(pc) pc.onchange=pracSelSave;
+  const shf=$('#pShuf'); if(shf) shf.onchange=()=>{ MS.shufOpts=shf.checked; pracSelSave(); };
+  /* 首屏数据条：点击直达对应出题筛选，再点一次取消（回到全部题目） */
+  $$('.statstrip .ss[data-filt]').forEach(b=>b.onclick=()=>{
+    const pf=$('#pFilt'); if(!pf) return;
+    pf.value = pf.value===b.dataset.filt ? '' : b.dataset.filt;
+    pracSelSave(); updatePracProg();
+  });
+  const gb=$('#goBanks'); if(gb) gb.onclick=()=>switchView('banks');
+  updatePracProg();
+}
+
+/* 收藏夹卡（开始练习下方，可折叠）：标签 + 题库/条线/题型筛选 · 多选批量（练习所选/取消收藏） · 点题目单练
+ * （box 传入元素引用，卡片可能尚未挂载 document） */
+function renderFavCard(box){
+  box=box||$('#favCard'); if(!box) return;
+  const all=Object.entries(FAVS).map(([qid,f])=>({qid,f,q:findQ(qid)})).filter(x=>x.q&&x.q.bankEnabled!==false);   /* 停用库的收藏题暂不显示（数据保留） */
+  const hasTag=x=>!FAVTAG||(x.f.tags||[]).includes(FAVTAG);
+  /* 筛选选项派生 + 失效选择修剪（口径同错题本：条线选项随题库联动） */
+  const bankSet=[...new Set(all.filter(x=>hasTag(x)&&(!FSEL.line||x.q.line===FSEL.line)&&(!FSEL.type||x.q.type===FSEL.type)).map(x=>x.q.bankName).filter(Boolean))].sort();
+  if(FSEL.bank&&!bankSet.includes(FSEL.bank)) FSEL.bank='';
+  const lineSet=[...new Set(all.filter(x=>hasTag(x)&&(!FSEL.bank||x.q.bankName===FSEL.bank)&&(!FSEL.type||x.q.type===FSEL.type)).map(x=>x.q.line).filter(Boolean))].sort();
+  if(FSEL.line&&!lineSet.includes(FSEL.line)) FSEL.line='';
+  const list=all.filter(x=>hasTag(x)&&(!FSEL.bank||x.q.bankName===FSEL.bank)&&(!FSEL.line||x.q.line===FSEL.line)&&(!FSEL.type||x.q.type===FSEL.type));
+  const hasF=!!(FSEL.bank||FSEL.line||FSEL.type);
+  FSELQ=new Set(list.filter(x=>FSELQ.has(x.qid)).map(x=>x.qid));   /* 勾选只保留当前可见项 */
+  const tags=[...new Set(all.flatMap(x=>x.f.tags||[]))].sort();
+  /* 折叠约定同题库列表：SETTINGS.display.favFold，undefined=收起 / false=展开 */
+  const favFold=((SETTINGS.display||{}).favFold!==false);
+  box.innerHTML=`
+    <h3>${ic('star')} 收藏夹 <span class="tag gold">${all.length} 题</span>
+      <button class="btn sm" id="favFold" style="margin-left:auto">${ic(favFold?'chevron-down':'chevron-up')} ${favFold?'展开':'收起'}</button></h3>
+    <div id="favBody"${favFold?' hidden':''}>
+    ${tags.length?`<div style="margin-bottom:8px">${['',...tags].map(t=>
+      `<span class="mttag${(t===FAVTAG)?' sel':''}" data-favtag="${esc(t)}">${esc(t)||'全部'}</span>`).join('')}</div>`:''}   /* 标签文本也要转义：标签文字随用户输入 */
+    <div class="row" style="margin-bottom:8px">
+      <label class="field" style="min-width:150px"><b>题库</b><select id="fBank"><option value="">全部题库</option>${bankSet.map(b=>`<option${FSEL.bank===b?' selected':''}>${esc(b)}</option>`).join('')}</select></label>
+      <label class="field" style="min-width:120px"><b>条线</b><select id="fLine"><option value="">全部</option>${lineSet.map(l=>`<option${FSEL.line===l?' selected':''}>${esc(l)}</option>`).join('')}</select></label>
+      <label class="field" style="min-width:110px"><b>题型</b><select id="fType"><option value="">全部</option><option value="single"${FSEL.type==='single'?' selected':''}>单选</option><option value="multi"${FSEL.type==='multi'?' selected':''}>多选</option><option value="judge"${FSEL.type==='judge'?' selected':''}>判断</option></select></label>
+      ${hasF?`<button class="btn sm" id="fClearF" title="清空题库/条线/题型筛选">${ic('rotate-ccw')} 清除筛选</button>`:''}
+    </div>
+    ${list.length?`<div style="display:flex;align-items:center;gap:12px;padding:7px 10px;border:1px solid var(--line);border-radius:var(--radius-s);background:var(--bg);flex-wrap:wrap;margin-bottom:8px">
+      <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin:0;font-size:13px"><input type="checkbox" id="fSelAll" style="width:auto"> 全选</label>
+      <span class="small muted" id="fSelInfo">已选 ${FSELQ.size} 题</span>
+      <span style="flex:1"></span>
+      <button class="btn sm" id="fBatchPractice"${FSELQ.size?'':' disabled'}>${ic('play')} 练习所选</button>
+      <button class="btn sm danger" id="fBatchDel"${FSELQ.size?'':' disabled'} title="批量取消收藏">${ic('trash-2')} 取消收藏</button>
+    </div>`:''}
+    ${list.length?list.map(x=>`
+      <div class="favrow" data-favgo="${esc(x.qid)}" title="点击单练此题">
+        <input type="checkbox" data-favchk="${esc(x.qid)}"${FSELQ.has(x.qid)?' checked':''} style="width:auto;flex:0 0 auto" title="选中以便批量操作">
+        <span class="tag ${x.q.type==='multi'?'red':x.q.type==='judge'?'green':'blue'}">${{single:'单选',multi:'多选',judge:'判断'}[x.q.type]}</span>
+        ${diffOf(x.q)?`<span class="diffbtn d${diffOf(x.q)}" style="cursor:default"><span class="bars"><i></i><i></i><i></i></span>${DIFF_NAMES[diffOf(x.q)]||''}</span>`:''}
+        <div style="flex:1;min-width:0">
+          <div class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.q.stem.slice(0,60))}${x.q.stem.length>60?'…':''}</div>
+          <div class="small muted" style="margin-top:2px">${(x.f.tags||[]).length?(x.f.tags||[]).map(t=>`<span class="tag gold" style="margin-right:4px">${esc(t)}</span>`).join(''):fmtT(x.f.at)}</div>
+        </div>
+        <button class="favbtn on" data-favdel="${esc(x.qid)}" title="取消收藏">${ic('star')}</button>
+      </div>`).join('')
+    :`<div class="empty small" style="padding:14px 6px">${(FAVTAG||hasF)?'当前筛选下没有收藏题':'还没有收藏：答题时点星标或按 F，可打标签'}</div>`}
+    ${list.length?`<div style="margin-top:10px"><button class="btn sm primary" id="favPractice">${ic('play')} 练习收藏题（${list.length}）</button></div>`:''}
+    </div>
+  `;
+  box.querySelectorAll('[data-favtag]').forEach(el=>el.onclick=()=>{ FAVTAG=el.dataset.favtag; pracSelSave(); renderFavCard(box); });
+  box.querySelectorAll('[data-favdel]').forEach(b=>b.onclick=e=>{
+    e.stopPropagation();
+    const qid=b.dataset.favdel, f=FAVS[qid]; if(!f) return;
+    delete FAVS[qid]; saveFavs(); renderFavCard(box);
+    toastUndo('已取消收藏',()=>{ FAVS[qid]=f; saveFavs(); renderPracticeIfActive(); });
+  });
+  box.querySelectorAll('[data-favgo]').forEach(r=>r.onclick=e=>{
+    if(e.target.closest('[data-favdel]')||e.target.closest('[data-favchk]')) return;
+    const x=findQ(r.dataset.favgo); if(!x) return;
+    if(x.bankEnabled===false){ toast('「'+x.bankName+'」已停用，到「题库管理」开启后再练',true); return; }
+    const tg=((FAVS[x.uid]||{}).tags||[])[0];
+    PRAC={list:[x], idx:0, results:new Array(1), startAt:Date.now(), label:'收藏单练'+(tg?' · '+tg:''), done:false};
+    renderQuestion();
+  });
+  const fbSel=(id,key)=>{ const el=box.querySelector('#'+id); if(el) el.onchange=()=>{ FSEL[key]=el.value; favSelSave(); renderFavCard(box); }; };
+  fbSel('fBank','bank'); fbSel('fLine','line'); fbSel('fType','type');
+  const fcf=box.querySelector('#fClearF'); if(fcf) fcf.onclick=()=>{ FSEL={bank:'',line:'',type:''}; favSelSave(); renderFavCard(box); };
+  const fsa=box.querySelector('#fSelAll'); if(fsa) fsa.onchange=()=>{
+    box.querySelectorAll('[data-favchk]').forEach(c=>{ c.checked=fsa.checked; fsa.checked?FSELQ.add(c.dataset.favchk):FSELQ.delete(c.dataset.favchk); });
+    fSelSync();
+  };
+  const fbp=box.querySelector('#fBatchPractice'); if(fbp) fbp.onclick=()=>{
+    const sel=list.filter(x=>FSELQ.has(x.qid)); if(!sel.length) return;
+    PRAC={list:shuffle(sel.map(x=>x.q)), idx:0, results:new Array(sel.length), perms:new Array(sel.length), startAt:Date.now(),
+      label:'收藏题·所选'+(FAVTAG?' · '+FAVTAG:''), done:false};
+    renderQuestion();
+  };
+  const fbd=box.querySelector('#fBatchDel'); if(fbd) fbd.onclick=async()=>{
+    const ids=[...FSELQ]; if(!ids.length) return;
+    if(!await ecConfirm('确定取消收藏所选 '+ids.length+' 题？收藏标签会一并删除（题目本身不受影响）。',{danger:true,okText:'取消收藏'})) return;
+    const backup={}; ids.forEach(qid=>{ backup[qid]=FAVS[qid]; delete FAVS[qid]; });
+    FSELQ.clear(); saveFavs(); renderPractice();
+    toastUndo('已取消收藏 '+ids.length+' 题',()=>{
+      Object.entries(backup).forEach(([qid,f])=>{ if(f) FAVS[qid]=f; });
+      saveFavs(); renderPractice();
+    });
+  };
+  box.querySelectorAll('[data-favchk]').forEach(c=>c.onchange=()=>{
+    c.checked?FSELQ.add(c.dataset.favchk):FSELQ.delete(c.dataset.favchk);
+    fSelSync();
+  });
+  const fp=box.querySelector('#favPractice'); if(fp) fp.onclick=()=>{
+    if(!list.length) return;
+    PRAC={list:shuffle(list.map(x=>x.q)), idx:0, results:new Array(list.length), startAt:Date.now(), label:'收藏题'+(FAVTAG?' · '+FAVTAG:''), done:false};
+    renderQuestion();
+  };
+  /* 折叠就地切换：只翻 favBody 显隐（renderFavCard 各刷新入口都经过本函数，折叠态自然保持） */
+  const fb=box.querySelector('#favFold'); if(fb) fb.onclick=()=>{
+    const nv=!(((SETTINGS.display||{}).favFold!==false));
+    SETTINGS.display={...(SETTINGS.display||{}),favFold:nv};
+    saveSettings();
+    const w=box.querySelector('#favBody'); if(w) w.hidden=nv;
+    fb.innerHTML=`${ic(nv?'chevron-down':'chevron-up')} ${nv?'展开':'收起'}`;
+  };
+}
+/* 同步收藏夹批量操作栏（勾选变化时就地刷新，不重渲染） */
+function fSelSync(){
+  const info=$('#fSelInfo'); if(!info) return;
+  info.textContent='已选 '+FSELQ.size+' 题';
+  const bp=$('#fBatchPractice'); if(bp) bp.disabled=!FSELQ.size;
+  const bd=$('#fBatchDel'); if(bd) bd.disabled=!FSELQ.size;
+  const sa=$('#fSelAll'); if(sa){
+    const boxes=$$('[data-favchk]'), sel=boxes.filter(c=>c.checked).length;
+    sa.checked=boxes.length>0&&sel===boxes.length;
+    sa.indeterminate=sel>0&&sel<boxes.length;
+  }
+}
+
+/* ---------------- 选项乱序：显示层字母换算，存储层始终用原始字母 ---------------- */
+function ensurePerm(idx,q){
+  if(MS.shufOpts===false) return null;
+  if(!PRAC||(q.type!=='single'&&q.type!=='multi')||!q.opts||q.opts.length<2) return null;
+  if(!PRAC.perms) PRAC.perms=[];
+  const n=q.opts.length, old=PRAC.perms[idx];
+  /* 旧排列与当前选项数对不上就重排：编辑题目改了选项数、或恢复存档后题目改过——照用会少渲选项或取到 undefined */
+  if(!Array.isArray(old)||old.length!==n||new Set(old).size!==n||old.some(v=>!Number.isInteger(v)||v<0||v>=n)){
+    let p=q.opts.map((_,i)=>i);
+    do{ p=shuffle(p); }while(p.every((v,i)=>v===i));
+    PRAC.perms[idx]=p;
+  }
+  return PRAC.perms[idx];
+}
+/* perm[显示位置]=原始下标；orig→disp 逐字母映射后需重排序保持多选串规范 */
+function dispAns(ans,perm){
+  if(!perm) return ans;
+  return [...String(ans)].map(ch=>String.fromCharCode(65+perm.indexOf(ch.charCodeAt(0)-65))).sort().join('');
+}
+function dispToOrig(ans,perm){
+  if(!perm) return ans;
+  return [...String(ans)].map(ch=>String.fromCharCode(65+perm[ch.charCodeAt(0)-65])).sort().join('');
+}
+/* 解析文本里明确指代选项的字母（「选A」「答案：B」「C项」等）跟随乱序重写；
+   只匹配紧邻指代词/标点的字母，避免误伤正文里的 A股、USB 之类内容 */
+function mapLetters(text,perm){
+  if(!perm) return String(text||'');
+  const t=String(text||'');
+  const m1=ch=>String.fromCharCode(65+perm.indexOf(ch.charCodeAt(0)-65));
+  /* 单轮匹配避免二次替换：「X项/X选项」或「选/答/是/为/：等 + 字母串 + 项/标点/结尾」；A股、USB 等不受影响 */
+  return t.replace(/([A-F])(?=(选项|项))|([选答是为：:、，,。（(]\s?)([A-F]+)(?=[选项。、，,\s）)；;：:！!？?]|$)/g,
+    (m,a1,_,pre,run)=> a1?m1(a1):(pre+[...run].map(m1).sort().join('')));
+}
+/* 当前题的显示视图：ans/analysis 已映射到打乱后的显示顺序 */
+function dispQOf(q,perm){
+  return perm? {...q, ans:dispAns(q.ans,perm), analysis:mapLetters(q.analysis,perm)} : q;
+}
+
+/* ---------------- 答题会话 ---------------- */
+function startPractice(){
+  const mode=$('#pMode').value, filt=$('#pFilt')?$('#pFilt').value:'', diff=$('#pDiff')?$('#pDiff').value:'';
+  let count=$('#pCount').value; count = count==='all' ? 1e9 : +count;
+  /* 出题筛选先定题源范围（未练习/错题/今日到期/收藏），出题模式再定抽题方式（随机/顺序/错题优先）；
+   * 今日到期固定按到期时间升序——越是欠账的越先 */
+  const pool=pracFiltPool(poolOfFilters(diff),filt);
+  let list;
+  if(filt==='due'){ list=pool.slice().sort((a,b)=>((WRONG[a.uid].fsrs||{}).due||0)-((WRONG[b.uid].fsrs||{}).due||0)).slice(0,count); }
+  else if(mode==='seq'){ list=pool.slice(0,count); }
+  else if(mode==='wrong-first'){
+    const w=shuffle(pool.filter(q=>{const x=WRONG[q.uid];return x&&!x.grad;})), o=shuffle(pool.filter(q=>!WRONG[q.uid]));
+    list=w.concat(o).slice(0,count);
+  }
+  else list=shuffle(pool).slice(0,count);
+  const label = pracLabel(diff,filt);
+  if(!list.length){ toast(filt==='due'?'今日没有到期的错题':filt==='wrong'?'没有符合条件的错题':filt==='fav'?'收藏夹里没有符合条件的题目':filt==='new'?'该筛选条件下已全部练习过，没有未练习的题目':'该筛选条件下没有题目',true); return; }
+  PRAC={list, idx:0, results:new Array(list.length), perms:new Array(list.length), startAt:Date.now(), label, done:false};
+  renderQuestion();
+}
+
+function qNavHtml(){
+  const n=PRAC.list.length;
+  const mk=i=>{ const r=PRAC.results[i];
+    const cls=[r?(r.ok?'ok':'no'):'', i===PRAC.idx?'cur':''].join(' ');
+    return `<a class="${cls}" data-qnav="${i}" title="第${i+1}题${r?(r.ok?' · 对':' · 错'):' · 未答'}">${i+1}</a>`; };
+  /* 整库练习曾有 4135 个题号格全部铺开：每答一题整块重建上千个节点，手机页面被拉到两万多 px。
+   * 超过 60 题只渲染「当前题±25」的窗口，首尾各保底一格，断口处的 … 可点击输入题号直达 */
+  if(n<=60) return `<div class="qnav">`+Array.from({length:n},(_,i)=>mk(i)).join('')+`</div>`;
+  const lo=Math.max(0,PRAC.idx-25), hi=Math.min(n-1,PRAC.idx+25);
+  const idxs=new Set([0,n-1]); for(let i=lo;i<=hi;i++) idxs.add(i);
+  const gap=()=>`<a class="qgap" data-qgap="1" title="跳到某一题">…</a>`;
+  let out='', prev=-1;
+  for(const i of [...idxs].sort((a,b)=>a-b)){
+    if(prev>=0&&i-prev>1) out+=gap();
+    out+=mk(i); prev=i;
+  }
+  return `<div class="qnav">`+out+`</div>`;
+}
+
+let PRAC_NARROW=null;   /* 练习页窄容器态（与 duo 折叠断点同源），跨越断点时重渲染以切换判分卡位置 */
+/* 底部操作栏挂在 body 下：.wrap 有 container-type（布局包含），视图内的 position:fixed 会以 .wrap 为包含块而失效 */
+function pracBarRemove(){ const b=document.getElementById('pracBar'); if(b) b.remove(); }
+
+function renderQuestion(keepScroll){
+  /* 会话持久化：入口处 SEL 仍是用户交互后的状态（体内才会重置/恢复），idx/results 已是新值 */
+  if(PRAC && !PRAC.done) savePrac();
+  if(PRAC_PEND_TOAST){ toast(PRAC_PEND_TOAST); PRAC_PEND_TOAST=null; }
+  const v=$('#view-practice');
+  SEL=new Set();
+  const q=PRAC.list[PRAC.idx], total=PRAC.list.length;
+  /* 多选草稿回显：这道题勾了几项还没提交就刷新或切走了（按题号存在会话存档里） */
+  if(q.type==='multi'&&!PRAC.results[PRAC.idx]&&PRAC.sel&&Array.isArray(PRAC.sel[q.uid])) SEL=new Set(PRAC.sel[q.uid]);
+  if(NOTE_OPEN_UID!==q.uid){ NOTE_OPEN=false; NOTE_OPEN_UID=q.uid; }   /* 切题后笔记卡重新收起 */
+  if(QA_OPEN_UID!==q.uid){ QA_OPEN=null; QA_OPEN_UID=q.uid; }          /* 切题后问答卡回到自动态（有历史则展开） */
+  if(QEDIT&&QEDIT.uid!==q.uid) QEDIT=null;                             /* 切题后关闭编辑面板 */
+  const res=PRAC.results[PRAC.idx], answered=!!res;
+  const answeredN=PRAC.results.filter(Boolean).length;
+  const correctN=PRAC.results.filter(r=>r&&r.ok).length;
+  const typeName={single:'单选题',multi:'多选题',judge:'判断题'}[q.type];
+  const userAns=res?res.userAns:'';
+  let optsHtml;
+  if(q.type==='judge'){
+    optsHtml=`<div class="opts" id="opts">
+      ${['正确','错误'].map(k=>{
+        const cls=answered?(k===q.ans?'right':(k===userAns&&!res.ok?'wrong':'')):'';
+        return `<div class="opt judge ${cls}${answered?' dead':''}" data-k="${k}"><span class="lt">${k==='正确'?ic('check'):ic('x')}</span> ${k==='正确'?'正 确':'错 误'}<span class="small muted" style="margin-left:auto">键 ${k==='正确'?'A / 1':'B / 2'}</span></div>`;
+      }).join('')}
+    </div>`;
+  }else{
+    const perm=ensurePerm(PRAC.idx,q);
+    const dAns=dispAns(q.ans,perm);          /* 正确答案的显示字母 */
+    const dUser=dispAns(userAns,perm);       /* 用户答案的显示字母（未答时为空串） */
+    optsHtml=`<div class="opts" id="opts">${(perm||q.opts.map((_,i)=>i)).map((oi,i)=>{
+      const L=String.fromCharCode(65+i);
+      const cls=answered?(dAns.includes(L)?'right':(dUser.includes(L)?'wrong':'')):(SEL.has(L)?'sel':'');
+      return `<div class="opt ${cls}${answered?' dead':''}" data-k="${L}"><span class="lt">${L}</span><span style="flex:1">${esc(q.opts[oi])}</span></div>`;
+    }).join('')}</div>
+    ${q.type==='multi'&&!answered?'<div class="small muted" style="margin-top:8px">多选题：点选后按「确认答案」（或 Enter）提交 · 键盘 A–E 切选</div>':''}
+    <div style="margin-top:12px"><button class="btn primary" id="multiOk" style="display:none">确认答案</button></div>`;
+  }
+  /* 窄容器（≤839px，与 duo 折叠断点同口径）：判分/解析/笔记卡内联到题目正下方，不再掉到右栏底部 */
+  const narrow=$('#mainWrap').clientWidth<=839;
+  PRAC_NARROW=narrow;
+  /* 驾驶舱风格的本轮对错环：绿=对、红=错、灰=未答（语义三色制） */
+  const pctOk=total?Math.round(correctN/total*100):0, pctNo=total?Math.round((answeredN-correctN)/total*100):0;
+  const selCard=`<div class="card" style="padding-bottom:10px">
+        <h3>${ic('layout-grid')} 选题</h3>
+        <div class="small muted" style="margin-bottom:8px">已答 <b>${answeredN}</b>（对 <b class="green">${correctN}</b> / 错 <b class="red">${answeredN-correctN}</b>）· 未答 <b>${total-answeredN}</b></div>
+        <div class="minidontut only-cockpit">
+          <div class="dring sm" style="background:conic-gradient(var(--ok) 0 ${pctOk}%, var(--bad) ${pctOk}% ${Math.min(pctOk+pctNo,100)}%, var(--track) ${Math.min(pctOk+pctNo,100)}% 100%)"><i>${answeredN?Math.round(correctN/answeredN*100)+'%':'—'}</i></div>
+          <div class="small muted">本轮正确率<br>对 ${correctN} · 错 ${answeredN-correctN} · 未答 ${total-answeredN}</div>
+        </div>
+        ${qNavHtml()}
+      </div>`;
+  const ansCard=`<div class="card" id="ansCard">
+        <h3>${ic('book-open')} 答案解析</h3>
+        ${answered?verdictHtml(res,dispQOf(q,PRAC.perms&&PRAC.perms[PRAC.idx]),dispAns(userAns,PRAC.perms&&PRAC.perms[PRAC.idx]),q):'<div class="empty small" style="padding:16px 8px">作答后在此显示<br>判定与解析</div>'}
+        ${answered&&q.analysis?'<div class="small muted" style="margin-top:8px">选中解析或 AI 回答里的文字可摘录进笔记并划线</div>':''}
+        ${answered?'<div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn sm accent" id="qaOpenBtn">'+ic('sparkles')+' AI 问答</button><span class="small muted">追问本题，可入笔记</span></div>':''}
+        ${answered&&PRAC.idx+1<total?'<div style="margin-top:10px"><button class="btn sm primary" id="railNext">下一题 '+ic('chevron-right')+'</button></div>':''}
+      </div>`;
+  const noteCard=noteCardHtml(q);
+  /* 移动端底部操作栏：不用滚到题目底部就能翻题/提交多选（先清旧的，窄容器才重建） */
+  pracBarRemove();
+  if(narrow){
+    const bar=document.createElement('div'); bar.id='pracBar';
+    bar.innerHTML=`<button class="btn" id="pbPrev" ${PRAC.idx===0?'disabled':''} aria-label="上一题">${ic('chevron-left')}</button>
+    <span class="pos">第 ${PRAC.idx+1} / ${total} 题</span>
+    ${q.type==='multi'&&!answered?'<button class="btn primary" id="pbOk" style="display:none">确认答案</button>':''}
+    <button class="btn primary" id="pbNext">${PRAC.idx+1<total?(answered?'下一题':'跳过'):'成绩'} ${ic('chevron-right')}</button>`;
+    document.body.appendChild(bar);
+  }
+  v.innerHTML=`
+  <div class="duo">
+    <div class="duo-main">
+      <div class="card qcard" style="--qfs:${pracFont()}">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px" id="qmeta">
+          <span class="tag ${q.type==='single'?'blue':q.type==='multi'?'red':'green'}">${typeName}</span>
+          <span class="tag">${esc(q.bankName||'')}</span>
+          ${aiBadgeHtml(q)}
+          ${q.line?`<span class="tag gold">${esc(q.line)}</span>`:''}
+          ${QSTAT[q.uid]?`<span class="tag" title="本题累计作答与答对次数">已答 ${QSTAT[q.uid].n} · 对 ${QSTAT[q.uid].ok}</span>`:''}
+          ${diffBtnHtml(q)}
+          <button class="favbtn" id="qEditBtn" title="编辑题目（修正错题）" aria-label="编辑题目">${ic('pencil')}</button>
+          <button class="favbtn${FAVS[q.uid]?' on':''}" id="qFav" title="${FAVS[q.uid]?'取消收藏（F）':'收藏本题（F）'}" aria-label="${FAVS[q.uid]?'取消收藏':'收藏本题'}">${ic('star')}</button>
+          <span class="muted small" style="margin-left:auto">第 ${PRAC.idx+1} / ${total} 题</span>
+          <span class="qzctl" title="只缩放题干与选项字号">
+            <button data-qz="-1" title="缩小题目字号" aria-label="缩小题目字号"><svg class="i"><use href="#ic-zoom-out"/></svg></button>
+            <span id="qzVal">${Math.round(pracFont()*100)}%</span>
+            <button data-qz="1" title="放大题目字号" aria-label="放大题目字号"><svg class="i"><use href="#ic-zoom-in"/></svg></button>
+          </span>
+        </div>
+        <div class="bar" style="margin:6px 0 14px"><i style="width:${((PRAC.idx+1)/total*100).toFixed(1)}%"></i></div>
+        ${qTagsHtml(q)}
+        <div class="qstem">${esc(q.stem)}</div>
+        ${optsHtml}
+        <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap">
+          <button class="btn" id="prevBtn" ${PRAC.idx===0?'disabled':''}>${ic('chevron-left')} 上一题</button>
+          <button class="btn primary" id="nextBtn">${PRAC.idx+1<total?(answered?'下一题':'跳过 · 下一题'):'查看本次成绩'} ${ic('chevron-right')}</button>
+          <button class="btn ghost" id="quitBtn">结束练习</button>
+        </div>
+        <div class="keyhint"><span><b>A–E / 1–5</b> 选选项</span><span><b>Enter</b> 确认 / 下一题</span><span><b>← →</b> 切题</span><span><b>F</b> 收藏</span></div>
+      </div>
+      ${(QEDIT&&QEDIT.uid===q.uid)?qEditPanelHtml(q):''}
+      ${narrow?ansCard:''}
+      ${aiqaCardHtml(q,answered)}
+      ${narrow?noteCard:''}
+    </div>
+    <aside class="duo-rail">
+      ${selCard}
+      ${narrow?'':ansCard+noteCard}
+    </aside>
+    <div class="rgrip" data-colgrip="rail" title="拖动调节右栏宽度"></div>
+  </div>`;
+  /* 绑定 */
+  $$('[data-qnav]').forEach(a=>a.onclick=()=>{ PRAC.idx=+a.dataset.qnav; renderQuestion(); });
+  $$('[data-qgap]').forEach(a=>a.onclick=async()=>{
+    const v=await ecPrompt(`跳到第几题（1-${PRAC.list.length}）？`, String(PRAC.idx+1));
+    const t=parseInt(v,10);
+    if(t>=1&&t<=PRAC.list.length){ PRAC.idx=t-1; renderQuestion(); }
+  });
+  $$('[data-qz]').forEach(b=>b.onclick=()=>{ stepPracFont(+b.dataset.qz); renderQuestion(true); });
+  const qd=$('[data-qdiff]'); if(qd) qd.onclick=()=>cycleQDiff(q.uid);
+  const qeb=$('#qEditBtn'); if(qeb) qeb.onclick=()=>{
+    if(QEDIT&&QEDIT.uid===q.uid) QEDIT=null;
+    else QEDIT={uid:q.uid, draft:null};
+    renderQuestion(true);
+  };
+  const qep=v.querySelector('.qeditpanel'); if(qep) qEditBind(qep, q.uid, ()=>{ QEDIT=null; renderQuestion(true); });
+  const qf=$('#qFav'); if(qf) qf.onclick=()=>{ toggleFav(q.uid); refreshFavUi(q); };
+  bindQTags(q);
+  const ta=$('#qNote');
+  if(ta){
+    ta.oninput=debounce(()=>{ const n=ensureNote(q.uid); n.text=ta.value; n.at=Date.now(); saveNotes(); },700);
+    ta.onblur=()=>{ const n=ensureNote(q.uid); if(n.text!==ta.value){ n.text=ta.value; n.at=Date.now(); saveNotes(); } };
+  }
+  bindNoteClips(q.uid);
+  bindAiqa(q);
+  const nf=$('#noteFold'); if(nf) nf.onclick=()=>{ NOTE_OPEN=!NOTE_OPEN; renderQuestion(true); };
+  const qo=$('#qaOpenBtn'); if(qo) qo.onclick=()=>{ QA_OPEN=true; renderQuestion(true);
+    setTimeout(()=>{ const i=$('#qaInput'); if(i) i.focus();
+      const c=$('#aiqaCard'); if(c) c.scrollIntoView({behavior:'smooth',block:'nearest'}); },0); };
+  /* 多选「确认答案」按钮：题卡内与底部栏各一个，状态同步显隐 */
+  const syncOkBtns=on=>{ const a=$('#multiOk'); if(a) a.style.display=on?'inline-flex':'none';
+    const b=$('#pbOk'); if(b) b.style.display=on?'inline-flex':'none'; };
+  if(SEL.size) syncOkBtns(SEL.size);          /* 回显的多选草稿：确认按钮跟着亮出来 */
+  $$('#opts .opt').forEach(el=>{
+    el.onclick=()=>{
+      if(PRAC.results[PRAC.idx]) return;
+      const k=el.dataset.k;
+      if(q.type==='multi'){
+        if(SEL.has(k)){SEL.delete(k);el.classList.remove('sel');}
+        else{SEL.add(k);el.classList.add('sel');}
+        syncOkBtns(SEL.size);
+        PRAC.sel=PRAC.sel||{}; if(SEL.size) PRAC.sel[q.uid]=[...SEL]; else delete PRAC.sel[q.uid];   /* 勾选随手存档 */
+        savePrac();
+      }else{
+        submitAnswer(k);
+      }
+    };
+  });
+  const mo=$('#multiOk'); if(mo) mo.onclick=()=>submitAnswer([...SEL].sort().join(''));
+  const po=$('#pbOk'); if(po) po.onclick=()=>submitAnswer([...SEL].sort().join(''));
+  $('#prevBtn').onclick=()=>{ if(PRAC.idx>0){PRAC.idx--;renderQuestion();} };
+  $('#nextBtn').onclick=goNext;
+  const pp=$('#pbPrev'); if(pp) pp.onclick=()=>{ if(PRAC.idx>0){PRAC.idx--;renderQuestion();} };
+  const pn=$('#pbNext'); if(pn) pn.onclick=goNext;
+  const rn=$('#railNext'); if(rn) rn.onclick=goNext;
+  $('#quitBtn').onclick=async()=>{
+    const n=PRAC.results.filter(Boolean).length;
+    if(n&&!(await ecConfirm('确定结束本次练习？已答 '+n+' 题会记录成绩，未答题作废。',{danger:true,okText:'结束练习'}))) return;
+    finishPractice();
+  };
+  /* 切题后回到页面顶部（fold/字号/作答等就地刷新场景传 keepScroll 跳过） */
+  if(!keepScroll) window.scrollTo(0,0);
+}
+/* 容器宽度跨越窄屏断点时重渲染（判分卡在内联/右栏之间搬家）；
+ * typeof window 守卫：回归 vm 单块加载 p03 无 window（同 SETTINGS 守卫的坑） */
+if(typeof window!=='undefined') window.addEventListener('resize',debounce(()=>{
+  if(!PRAC||PRAC.done||PRAC_NARROW===null) return;
+  const vp=$('#view-practice'); if(!vp||!vp.classList.contains('on')) return;
+  if(!vp.querySelector('.qcard')) return;
+  if(($('#mainWrap').clientWidth<=839)!==PRAC_NARROW) renderQuestion(true);
+},160));
+/* AI 逐项解析渲染：本次错选的选项置顶标红；键=选项原文，不受选项乱序影响 */
+/* q 须为原始题目（原始答案/选项）：传成映射后的显示视图，原始字母会和显示字母错位、错选标到别的选项上 */
+/* q 须为原始题目（原始答案/选项）：传成映射后的显示视图，原始字母会和显示字母错位、错选标到别的选项上 */
+function aiOptHtml(q,res){
+  const ai=AIOPT[q.uid];
+  if(!ai||!ai.opts) return '';
+  const entries=Object.entries(ai.opts);
+  if(!entries.length) return '';
+  const picked=new Set(res&&!res.ok?[...(res.userAns||'')].filter(ch=>!String(q.ans).includes(ch)):[]);
+  const order=([t])=>{ const i=(q.opts||[]).indexOf(t); return (i>=0&&picked.has(String.fromCharCode(65+i)))?0:1; };
+  entries.sort((a,b)=>order(a)-order(b));
+  return `<div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--line2)">
+    <div class="small"><b>${ic('sparkles')} AI 逐项解析</b> <span class="muted">为什么其余选项错</span></div>
+    ${entries.map(([t,expl])=>{
+      const i=(q.opts||[]).indexOf(t);
+      const isPicked=i>=0&&picked.has(String.fromCharCode(65+i));
+      return `<div style="margin:7px 0 0">
+        <span class="tag ${isPicked?'red':''}">${isPicked?ic('x')+' 你的错选':ic('circle-alert')} ${esc(t.length>20?t.slice(0,20)+'…':t)}</span>
+        <div class="small" style="margin-top:3px">${esc(expl)}</div>
+      </div>`;}).join('')}
+  </div>`;
+}
+function verdictHtml(res,mq,dUser,raw){
+  const ok=res.ok;
+  return `
+    <div class="verdict ${ok?'ok':'no'}" role="status">${ic(ok?'check':'x')} ${ok?'回答正确':'回答错误 — 正确答案：'+esc(mq.ans)+'，你答了：'+esc(dUser||'未作答')}</div>
+    ${mq.analysis?`<div class="analysis"><b>${ic('book-open')} 解析：</b><span id="ansBody">${clipWrap(mq,(NOTES[mq.uid]||{}).clips)}</span></div>`:'<div class="analysis muted">（本题无解析）</div>'}
+    ${aiOptHtml(raw||mq,res)}`;
+}
+function goNext(){
+  if(PRAC.idx+1<PRAC.list.length){ PRAC.idx++; renderQuestion(); }
+  else finishPractice();
+}
+function submitAnswer(userAns){
+  const idx=PRAC.idx, q=PRAC.list[idx];
+  if(PRAC.results[idx]) return;      /* 已答过不再判分 */
+  const perm=PRAC.perms&&PRAC.perms[idx];
+  const ok = userAns===dispAns(q.ans,perm);   /* userAns 为显示字母，与映射后的正确答案比较 */
+  PRAC.results[idx]={qid:q.uid, ok, userAns:dispToOrig(userAns,perm)};  /* 存储层转回原始字母 */
+  if(PRAC.sel) delete PRAC.sel[q.uid];   /* 已提交，清掉这道题的多选草稿 */
+  savePrac();
+  pushAttempt({u:q.uid, bank:q.bankName, ok:ok?1:0, at:Date.now()});
+  /* 累计作答统计：n=作答次数 ok=答对次数（「未练习题」模式与练习进度据此判定，答过一次即算已练） */
+  const st=QSTAT[q.uid]||{n:0,ok:0,lastAt:0};
+  st.n++; if(ok) st.ok++; st.lastAt=Date.now();
+  QSTAT[q.uid]=st; saveQStat();
+  const now=Date.now();
+  const w=WRONG[q.uid];
+  if(ok){
+    if(w){                            /* 只有已在错题本里的才更新，答对不入本 */
+      w.rc=(w.rc||0)+1; w.lastAt=now;
+      fsrsTouchEntry(w, true, now);   /* FSRS 调度：Good，间隔≥21天自动毕业归入「已掌握」 */
+    }
+  }else{
+    const e=w||{bank:q.bankName,type:q.type,wc:0,rc:0,lastAt:0};
+    e.wc=(e.wc||0)+1; e.rc=0; e.lastAt=now;
+    fsrsTouchEntry(e, false, now);    /* FSRS 调度：Again（毕业题答错也会回炉重进调度） */
+    WRONG[q.uid]=e;
+  }
+  saveWrong();
+  renderQuestion(true);
+  /* 窄屏时判分卡内联在题目下方，滚过去让用户立刻看到对错（桌面右栏可见，不滚动） */
+  if(PRAC_NARROW){ const c=$('#ansCard'); if(c) c.scrollIntoView({behavior:'smooth',block:'nearest'}); }
+}
+function finishPractice(){
+  const answered=PRAC.results.filter(Boolean);
+  const correct=answered.filter(r=>r.ok).length, total=answered.length;
+  if(total>0){
+    LOG.push({at:Date.now(), bank:PRAC.label, total, correct, dur:Date.now()-PRAC.startAt});
+    if(LOG.length>5000) LOG=LOG.slice(-4000);
+    saveLog();
+  }
+  PRAC.done=true;
+  clearPrac();   /* 本轮已完成，清除会话存档 */
+  renderPracticeSummary();
+}
+function renderPracticeSummary(){
+  pracBarRemove();
+  const v=$('#view-practice');
+  const answered=PRAC.results.filter(Boolean);
+  const correct=answered.filter(r=>r.ok).length, total=answered.length;
+  const pct=total?Math.round(correct/total*100):0;
+  const skipped=PRAC.results.length-total;
+  const wrongs=answered.filter(r=>!r.ok).map(r=>findQ(r.qid)).filter(Boolean);
+  v.innerHTML=`
+    <div class="cols">
+    <div class="card span" style="text-align:center;padding:30px 18px">
+      <div style="font-size:15px;color:var(--muted)">${esc(PRAC.label)} · ${fmtDur(Date.now()-PRAC.startAt)}</div>
+      <div style="font-size:44px;font-weight:800;margin:8px 0" class="${pct>=80?'green':pct>=60?'gold':'red'}">${pct}<small style="font-size:18px">分</small></div>
+      <div>共答 ${total} 题 · 正确 <b class="green">${correct}</b> · 错误 <b class="red">${total-correct}</b>${total-correct?'（已记入错题本）':''}${skipped?` · 跳过 ${skipped} 题`:''}</div>
+      ${wrongs.length?`<details class="fold" style="text-align:left;margin-top:16px"><summary>回顾本次错题（${wrongs.length}）</summary><div class="bd">
+        ${wrongs.map(q=>`<div style="padding:8px 0;border-bottom:1px solid var(--line)">
+          <div class="small"><span class="tag">${q.type==='judge'?'判断':q.type==='multi'?'多选':'单选'}</span> ${esc(q.stem.slice(0,80))}${q.stem.length>80?'…':''}</div>
+          <div class="small"><b>答案：${esc(q.ans)}</b> <span class="muted">${esc((q.analysis||'').slice(0,100))}${(q.analysis||'').length>100?'…':''}</span></div>
+        </div>`).join('')}</div></details>`:''}
+      <div style="margin-top:22px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+        ${wrongs.length?'<button class="btn accent" id="againWrong">只练本次错题</button>':''}
+        <button class="btn primary" id="againNew">再来一轮</button>
+        <button class="btn" id="backHome">返回题库</button>
+      </div>
+    </div>
+    </div>`;
+  const aw=$('#againWrong'); if(aw) aw.onclick=()=>{
+    PRAC={list:wrongs.map(q=>({...q})), idx:0, results:new Array(wrongs.length), perms:new Array(wrongs.length), startAt:Date.now(), label:PRAC.label+' · 错题重练', done:false};
+    renderQuestion();
+  };
+  $('#againNew').onclick=()=>{ PRAC=null; renderPractice(); };
+  $('#backHome').onclick=()=>{ PRAC=null; renderPractice(); };
+}
+
+/* ---------------- 键盘操作 ----------------
+ * 两道闸：①弹窗打开时一律不响应——否则数字键会在「确定结束练习」背后把下一题作答并计入统计，
+ * 回车落在「取消」上时弹窗不关、背后的题却跳了一题；
+ * ②焦点在按钮/链接上时，回车还给原生激活——否则 Tab 到「结束练习」按回车不是结束而是跳题 */
+document.addEventListener('keydown', e=>{
+  if(!PRAC || PRAC.done) return;
+  if(!$('#view-practice') || !$('#view-practice').classList.contains('on')) return;
+  if(document.querySelector('.ecmodal')) return;
+  const t=e.target;
+  if(t && (t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT')) return;
+  if(e.metaKey||e.ctrlKey||e.altKey) return;
+  const q=PRAC.list[PRAC.idx]; if(!q) return;
+  const answered=!!PRAC.results[PRAC.idx];
+  const k=e.key;
+  const onCtl=()=>!!(t && t.closest && t.closest('button,a,summary,[role="button"]'));
+  if(k==='ArrowLeft'){ e.preventDefault(); if(PRAC.idx>0){PRAC.idx--;renderQuestion();} return; }
+  if(k==='ArrowRight'){ e.preventDefault(); goNext(); return; }
+  if(k==='Enter'){
+    if(onCtl()) return;
+    e.preventDefault();
+    if(answered) goNext();
+    else if(q.type==='multi'){ const b=$('#multiOk'); if(b&&b.style.display!=='none') b.click(); }
+    return;
+  }
+  /* F=收藏；但题目有第 6 个选项时 F 是选项字母，收藏走题头星标 */
+  if((k==='f'||k==='F') && !(q.type!=='judge'&&q.opts&&q.opts.length>=6)){ e.preventDefault(); toggleFav(q.uid); refreshFavUi(q); return; }
+  if(answered) return;
+  let oi=-1;
+  if(/^[a-fA-F]$/.test(k)) oi=k.toUpperCase().charCodeAt(0)-65;
+  else if(/^[1-6]$/.test(k)) oi=+k-1;
+  if(oi<0) return;
+  if(q.type==='judge'){ if(oi<2) submitAnswer(oi===0?'正确':'错误'); return; }   /* 判断题只认 1/2，数字 3-6 不作答 */
+  else if(q.type==='single' && oi<q.opts.length) submitAnswer(String.fromCharCode(65+oi));
+  else if(q.type==='multi' && oi<q.opts.length){ const el=$$('#opts .opt')[oi]; if(el) el.click(); }
+});
+
+/* ---------------- 答题会话持久化（刷新/关浏览器后回到答到的那一题） ----------------
+ * 只存轻量引用：题目 uid 数组 + 作答结果 + 当前题号 + 乱序排列 + 多选草稿（几 KB），
+ * 恢复时用 findQ 按uid重建题目对象（形态与 allQuestions 一致，含 bankName）。
+ * 结束练习（done）或题目已不存在时清档；uid 缺失的题过滤掉，剩余为空则放弃恢复。 */
+let PRAC_PEND_TOAST=null;
+function savePrac(){
+  try{
+    if(!PRAC||PRAC.done){ localStorage.removeItem('ecp:pracSess'); return; }
+    DB.write('pracSess',{v:1, uids:PRAC.list.map(q=>q.uid), idx:PRAC.idx, results:PRAC.results,
+      perms:PRAC.perms||null, startAt:PRAC.startAt, label:PRAC.label, sel:PRAC.sel||null});
+  }catch(e){}
+}
+function clearPrac(){ try{ localStorage.removeItem('ecp:pracSess'); }catch(e){} }
+function restorePrac(){
+  try{
+    const s=DB.read('pracSess',null);
+    if(!s||s.v!==1||!Array.isArray(s.uids)||!s.uids.length) return;
+    /* 按存档下标逐题重建：期间被删的题（删库/换版）跳过，其余题的作答结果、选项乱序排列原位带过来。
+     * 早先的写法是「只要有一题查不到，已答结果整体清零」，一道题失效就丢掉整场作答 */
+    const origIdx=Math.max(0,s.idx||0);
+    const list=[],results=[],perms=[]; let lost=0,cur=-1;
+    s.uids.forEach((uid,i)=>{ const q=findQ(uid); if(!q){ lost++; return; }
+      list.push(q);
+      results.push(Array.isArray(s.results)?s.results[i]:undefined);
+      perms.push(Array.isArray(s.perms)?s.perms[i]:undefined);
+      if(i===origIdx) cur=list.length-1;
+    });
+    if(!list.length){ clearPrac(); return; }
+    /* 当前题还在就跟着它走；当前题已被删则落到原来位置上的那道（即它后面的第一道存留题） */
+    const idx=cur>=0?cur:Math.min(origIdx,list.length-1);
+    PRAC={ list, idx,
+      results, perms:perms.some(p=>p)?perms:undefined,
+      startAt:s.startAt||Date.now(), label:s.label||'练习', done:false,
+      /* 多选草稿按题号存；旧版存档里是当前题的字母数组，对到当前题上 */
+      sel:(s.sel&&!Array.isArray(s.sel)&&typeof s.sel==='object')?s.sel
+        :(Array.isArray(s.sel)&&s.sel.length?{[list[idx].uid]:s.sel}:undefined) };
+    PRAC_PEND_TOAST='已恢复上次未完成的练习：第 '+(PRAC.idx+1)+' / '+list.length+' 题'+(s.label?'（'+s.label+'）':'')
+      +(lost?'，其中 '+lost+' 题已不存在、作废':'');
+  }catch(e){ clearPrac(); }
+}
+restorePrac();
+</script>

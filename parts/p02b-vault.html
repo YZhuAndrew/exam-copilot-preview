@@ -1,0 +1,416 @@
+<script>
+/* ================================================================
+ * 数据保险库：加密导出/导入（Web Crypto）+ 增量合并 + 版本快照（IndexedDB）
+ * 加密格式 .ecvault：AES-256-GCM + PBKDF2-SHA256(31万次迭代)，
+ * 文件只见密文与算法参数，凭密码解密；GCM 自带认证（错密码/被篡改都会报错）
+ * ================================================================ */
+
+/* ---------------- base64（分块，支持大文件） ---------------- */
+function ecB64(u8){ let s=''; for(let i=0;i<u8.length;i+=0x8000) s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000)); return btoa(s); }
+function ecUb64(str){ const bin=atob(str), u8=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i); return u8; }
+
+/* ---------------- 加密 / 解密 ---------------- */
+const VAULT_ITER = 310000;
+async function vaultDeriveKey(password, salt, iter){
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name:'PBKDF2', hash:'SHA-256', salt, iterations:iter }, base,
+    { name:'AES-GCM', length:256 }, false, ['encrypt','decrypt']);
+}
+/* obj → 加密信封（可直接 JSON.stringify 存成 .ecvault 文件） */
+async function vaultEncrypt(obj, password){
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv   = crypto.getRandomValues(new Uint8Array(12));
+  const key  = await vaultDeriveKey(password, salt, VAULT_ITER);
+  const plain = new TextEncoder().encode(JSON.stringify(obj));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name:'AES-GCM', iv }, key, plain));
+  return { fmt:'ecvault', v:1,
+    kdf:{ name:'PBKDF2', hash:'SHA-256', iter:VAULT_ITER, salt:ecB64(salt) },
+    cipher:{ name:'AES-GCM', iv:ecB64(iv) },
+    data: ecB64(ct) };
+}
+/* 加密信封 → obj；错密码/损坏抛出可读错误 */
+async function vaultDecrypt(envelope, password){
+  if(!envelope || envelope.fmt!=='ecvault') throw new Error('不是本工具的加密保险库文件（缺 ecvault 标记）');
+  try{
+    const key = await vaultDeriveKey(password, ecUb64(envelope.kdf.salt), envelope.kdf.iter||VAULT_ITER);
+    const pt = await crypto.subtle.decrypt({ name:'AES-GCM', iv:ecUb64(envelope.cipher.iv) }, key, ecUb64(envelope.data));
+    return JSON.parse(new TextDecoder().decode(pt));
+  }catch(_){ throw new Error('密码错误，或文件已损坏'); }
+}
+
+/* ---------------- 内容指纹（增量去重键） ---------------- */
+function dataFp(s){ let h=0x811c9dc5; s=String(s==null?'':s); for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,0x01000193)>>>0; } return h.toString(16); }
+function bankQFp(q){ return dataFp(normalizeTxt(q.stem||'')+'|'+String(q.ans||'')); }
+
+/* ---------------- 导入数据消毒 ----------------
+ * 导入文件可能来自别人分享的包：题目/记录对象里的 id 类字段、难度、AI 标注与各处数值，
+ * 会被渲染函数拼进 HTML 属性与文本（实测可注入脚本执行），必须在入库前归一——
+ * id 类只认 [字母数字:_-]，不合法一律重生成；难度钳 0-3；AI 标注只认本应用的枚举；
+ * 分值/得分类字段数值化。文本字段不在这里改写，渲染层统一 esc 兜底（存量脏数据也防住） */
+const EC_ID_RE=/^[A-Za-z0-9][A-Za-z0-9:_-]*$/;
+function ecSafeId(v,gen){ const s=String(v==null?'':v); return EC_ID_RE.test(s)?s:gen(); }
+function ecNum(v,floor,ceil){ const n=+v; return Number.isFinite(n)?Math.min(ceil,Math.max(floor,Math.round(n))):floor; }
+function ecSanitizeQ(q){
+  if(!q||typeof q!=='object') return q;
+  if('uid' in q) q.uid=ecSafeId(q.uid,()=>'imp:'+uid());
+  if('id' in q) q.id=ecSafeId(q.id,()=>uid());
+  if('qid' in q) q.qid=ecSafeId(q.qid,()=>uid());
+  if('diff' in q){ const d=ecNum(q.diff,0,3); if(d>0) q.diff=d; else delete q.diff; }
+  if(q.aiMeta!==undefined){
+    const m=q.aiMeta;
+    if(!(m&&typeof m==='object'&&['variant','target'].includes(m.kind)&&['稳','推断','存疑'].includes(m.conf))) delete q.aiMeta;
+    else if('srcUid' in m) m.srcUid=ecSafeId(m.srcUid,()=>'');
+  }
+  if(Array.isArray(q.attempts)) q.attempts.forEach(ecSanitizeAtt);
+  return q;
+}
+function ecSanitizeAtt(a){
+  if(!a||typeof a!=='object') return a;
+  if('id' in a) a.id=ecSafeId(a.id,()=>uid());
+  const clamp=o=>{ if(o&&typeof o==='object'&&'total' in o) o.total=ecNum(o.total,0,100000); };
+  (Array.isArray(a.evals)?a.evals:[]).forEach(ev=>{ clamp(ev);
+    if(ev&&typeof ev==='object'&&ev.dims&&typeof ev.dims==='object') for(const k in ev.dims) ev.dims[k]=ecNum(ev.dims[k],0,100000); });
+  (Array.isArray(a.versions)?a.versions:[]).forEach(clamp);
+  return a;
+}
+function ecSanitizeMockPaper(p){
+  if(!p||typeof p!=='object') return p;
+  if('id' in p) p.id=ecSafeId(p.id,()=>'mp'+uid());
+  const dRaw=+p.durationMin; p.durationMin=Number.isFinite(dRaw)&&dRaw>0?Math.min(1440,Math.round(dRaw)):120;
+  (Array.isArray(p.sections)?p.sections:[]).forEach(s=>{
+    if(!s||typeof s!=='object') return;
+    if('id' in s) s.id=ecSafeId(s.id,()=>uid());
+    (Array.isArray(s.questions)?s.questions:[]).forEach(q=>{
+      if(!q||typeof q!=='object') return;
+      if('qid' in q) q.qid=ecSafeId(q.qid,()=>uid());
+      if('no' in q) q.no=String(ecNum(q.no,1,9999));
+      q.score=ecNum(q.score,0,100000);
+      (Array.isArray(q.asks)?q.asks:[]).forEach(a=>{ if(a&&typeof a==='object') a.score=ecNum(a.score,0,100000); });
+    });
+  });
+  (Array.isArray(p.warnings)?p.warnings:[]).forEach(w=>{ if(w&&typeof w==='object'){ w.sec=ecNum(w.sec,1,999); w.no=ecNum(w.no,1,9999); } });
+  return p;
+}
+
+/* ---------------- 导出载荷 ---------------- */
+function collectAllData(){ const o={}; for(const k of DB.keys()) o[k]=DB.read(k,null); return o; }
+/* scope: 'full'=全部数据（完整备份）；'banks'=仅题库分享包（不含个人作答/错题/统计） */
+function vaultPayload(scope){
+  if(scope==='banks'){
+    return { _app:'exam-copilot', _v:2, _mode:'share', _exportedAt:new Date().toISOString(),
+      banks: BANKS.map(b=>({ name:b.name, createdAt:b.createdAt, ...(b.enabled===false?{enabled:false}:{}), questions:b.questions })) };
+  }
+  return { _app:'exam-copilot', _v:2, _mode:'full', _exportedAt:new Date().toISOString(), data: collectAllData() };
+}
+
+/* ---------------- 增量合并导入 ----------------
+ * mode='merge' 增量（题库类按内容指纹去重、本地优先；统计并入本地缺失项）
+ * mode='replace' 整体覆盖（清空后恢复，导入前自动快照） */
+function vaultRefreshCore(){
+  QIDX=null;   /* BANKS 整组换新，题目索引一并作废 */
+  SETTINGS=normalizeSettings(DB.read('settings',SETTINGS));   /* 旧备份可能缺 display/prompts，补齐默认结构 */
+  BANKS=DB.read('banks',[]); WRONG=DB.read('wrong',{});
+  LOG=DB.read('log',[]); ATTEMPTS=DB.read('attempts',[]);
+  FAVS=DB.read('favs',{}); NOTES=DB.read('notes',{}); QSTAT=DB.read('qstat',{});
+  /* 下面这些也是模块级缓存，整体覆盖后不重读的话，下一次保存就会拿旧内存把刚恢复的数据盖掉 */
+  if(typeof AIOPT!=='undefined') AIOPT=DB.read('aiOpt',{});
+  if(typeof AIQA!=='undefined') AIQA=DB.read('aiqa',{});
+  if(typeof VQUEUE!=='undefined') VQUEUE=DB.read('variantQueue',[]);
+  if(typeof P_DRAFT!=='undefined') P_DRAFT=DB.read('promptDraft',{})||{};
+  if(typeof WEAK_CACHE!=='undefined') WEAK_CACHE=DB.read('weakCache',null);
+  /* 整卷限时作答的考试记录缓存定义在后面的分片里，由那边自己挂钩（见 p04b 顶部）；这里直接引用会让分享版构建的标识符守卫报错 */
+}
+/* 并入题库：本地没有的库整库新增，已有的库按内容指纹补新题。
+ * 题目 uid 尽量保留备份里的原值：错题、收藏、笔记、作答统计都按原 uid 并入（见下），
+ * 这里若一律重编，那些记录就全部接不上题——错题本看不到、正确率空白，还会被「清理失效记录」当成垃圾删掉。
+ * 只有原 uid 已被本机别的题占用时才另起新号 */
+function mergeBanksInto(banks, rep){
+  const used=new Set(); for(const b of BANKS) for(const q of b.questions) used.add(q.uid);
+  const uidFor=q=>{ const u=(q&&typeof q.uid==='string'&&q.uid)?q.uid:''; return (!used.has(u)&&u)?u:'imp:'+uid(); };
+  for(const b of (Array.isArray(banks)?banks:[])){
+    if(!b || !Array.isArray(b.questions)) continue;
+    const cur = BANKS.find(x=>x.name===b.name);
+    if(!cur){ const nb={ id:'bk:'+uid(), name:b.name, createdAt:b.createdAt||Date.now(), ...(b.enabled===false?{enabled:false}:{}), questions:[] };
+      let nq=0;
+      for(const q of b.questions){ if(!q||typeof q!=='object') continue; ecSanitizeQ(q); const u=uidFor(q); used.add(u); nb.questions.push({...q, uid:u}); nq++; }
+      BANKS.push(nb); rep.banks++; rep.qs+=nq; }   /* 分享包带停用状态则原样恢复；缺省=启用（旧包兼容） */
+    else{
+      const seen=new Set(cur.questions.map(bankQFp));
+      let add=0;
+      for(const q of b.questions){ if(!q||typeof q!=='object') continue; ecSanitizeQ(q); const f=bankQFp(q); if(!seen.has(f)){ seen.add(f); const u=uidFor(q); used.add(u); cur.questions.push({...q, uid:u}); add++; } }
+      rep.qs+=add;
+    }
+  }
+  if(rep.banks||rep.qs) saveBanks();
+}
+function mergeQListByKey(key, incoming, fpOf, rep){
+  const local=getQs(key); if(!Array.isArray(incoming)) return;
+  const seen=new Set(local.map(fpOf));
+  let add=0;
+  for(const q of incoming){ if(!q||typeof q!=='object') continue; ecSanitizeQ(q); const f=fpOf(q); if(!seen.has(f)){ seen.add(f); local.push(q); add++; } }
+  if(add){ saveQs(key,local); rep.essay+=add; }
+}
+async function applyImportPayload(payload, mode){   /* 两个分支都要先等快照闸门，调用方 await */
+  const rep={ banks:0, qs:0, essay:0, mat:0, stats:0, fav:0, note:0, qstat:0, mockP:0, mockR:0 };
+  if(!payload) throw new Error('没有可导入的数据');
+  if(mode==='replace'){
+    if(!await snapGuard('整体覆盖导入前自动快照')) throw new Error('已取消导入（未能创建自动快照）');
+    Object.keys(localStorage).filter(k=>k.startsWith('ecp:')).forEach(k=>localStorage.removeItem(k));
+    if(payload.data) for(const [k,v] of Object.entries(payload.data)) DB.write(k,v);
+    else if(payload.banks){ vaultRefreshCore(); mergeBanksInto(payload.banks, rep); }
+    vaultRefreshCore();
+    rep.note='已整体覆盖恢复';
+    return rep;
+  }
+  /* 增量合并（推荐） */
+  if(!await snapGuard('增量导入前自动快照')) throw new Error('已取消导入（未能创建自动快照）');
+  vaultRefreshCore();
+  if(payload.banks) mergeBanksInto(payload.banks, rep);
+  if(payload.data){
+    const d=payload.data;
+    if(d.banks) mergeBanksInto(d.banks, rep);
+    if(d.essayQs) mergeQListByKey('essayQs', d.essayQs, q=>dataFp(normalizeTxt(q.title||'')+'|'+normalizeTxt(q.question||'')), rep);
+    /* 模拟考试：试卷按标题去重并入（冲突 id 重编）；考试记录按 id 并入（本地优先） */
+    if(Array.isArray(d.mockPapers)){
+      const local=getMockPapers();
+      for(const p of d.mockPapers){
+        if(!p||!Array.isArray(p.sections)||!p.title||local.some(x=>x.title===p.title)) continue;
+        ecSanitizeMockPaper(p);
+        if(local.some(x=>x.id===p.id)){
+          const nid='mp'+uid();
+          p.sections.forEach((s,si)=>s.questions.forEach((q,qi)=>{ q.qid=nid+'-'+si+'-'+qi; }));
+          p.id=nid;
+        }
+        local.push(p); rep.mockP++;
+      }
+      if(rep.mockP) saveMockPapers(local);
+    }
+    if(Array.isArray(d.mockRuns)){
+      const local=mockRunsAll();
+      const seen=new Set(local.map(r=>r.id));
+      for(const r of d.mockRuns){
+        if(!r||typeof r!=='object') continue;
+        r.id=ecSafeId(r.id,()=>'mr'+uid());
+        if(r.result&&typeof r.result==='object'&&'total' in r.result) r.result.total=+r.result.total||0;
+        if(!seen.has(r.id)){ seen.add(r.id); local.push(r); rep.mockR++; }
+      }
+      if(rep.mockR) saveMockRunsAll(local);
+    }
+    if(Array.isArray(d.materials)){
+      const local=getMaterials(); const seen=new Set(local.map(m=>dataFp(m.text)));
+      for(const m of d.materials){ if(m&&m.text&&!seen.has(dataFp(m.text))){ seen.add(dataFp(m.text)); local.push({...m,id:uid()}); rep.mat++; } }
+      if(rep.mat) saveMaterials(local);
+    }
+    if(d.wrong && typeof d.wrong==='object'){ let n=0; for(const [k,v] of Object.entries(d.wrong)){ if(v&&EC_ID_RE.test(k)&&!WRONG[k]){ WRONG[k]=v; n++; } } if(n){ saveWrong(); rep.stats+=n; } }
+    /* 收藏 / 笔记按题目 uid 增量并入（本地已有则以本地为准）；键不合法的记录直接跳过（指向的题不存在，留着也是垃圾） */
+    if(d.favs && typeof d.favs==='object'){ let n=0; for(const [k,v] of Object.entries(d.favs)){ if(v&&EC_ID_RE.test(k)&&!FAVS[k]){ FAVS[k]=v; n++; } } if(n){ saveFavs(); rep.fav+=n; } }
+    if(d.notes && typeof d.notes==='object'){ let n=0; for(const [k,v] of Object.entries(d.notes)){ if(v&&EC_ID_RE.test(k)&&!NOTES[k]){ NOTES[k]=v; n++; } } if(n){ saveNotes(); rep.note+=n; } }
+    /* 练习统计（作答次数/答对次数）按题目 uid 增量并入（本地已有则以本地为准） */
+    if(d.qstat && typeof d.qstat==='object'){ let n=0; for(const [k,v] of Object.entries(d.qstat)){ if(v&&EC_ID_RE.test(k)&&!QSTAT[k]){ QSTAT[k]=v; n++; } } if(n){ saveQStat(); rep.qstat+=n; } }
+    if(Array.isArray(d.attempts)){
+      const seen=new Set(ATTEMPTS.map(a=>a.u+'@'+a.at));
+      for(const a of d.attempts){
+        if(!a||typeof a!=='object') continue;
+        a.u=ecSafeId(a.u,()=>'');   /* u 指向题目 uid：不合法置空后此条不再匹配任何题（清理失效记录会收走） */
+        if(a.u&&!seen.has(a.u+'@'+a.at)){ seen.add(a.u+'@'+a.at); ATTEMPTS.push(a); rep.stats++; }
+      }
+      if(rep.stats) DB.write('attempts',ATTEMPTS);
+    }
+    /* settings / 弱点缓存 / 迁移标记 / 当前题指针：本地优先，不并入 */
+  }
+  vaultRefreshCore();
+  const parts=[];
+  if(rep.banks) parts.push('新题库 '+rep.banks+' 个');
+  if(rep.qs) parts.push('新题目 '+rep.qs+' 道');
+  if(rep.essay) parts.push('申论题 '+rep.essay);
+  if(rep.mat) parts.push('素材 '+rep.mat+' 条');
+  if(rep.mockP) parts.push('模拟卷 '+rep.mockP+' 套');
+  if(rep.mockR) parts.push('模拟考记录 '+rep.mockR+' 条');
+  if(rep.stats) parts.push('答题记录 '+rep.stats+' 条');
+  if(rep.fav) parts.push('收藏 '+rep.fav+' 题');
+  if(rep.note) parts.push('笔记 '+rep.note+' 条');
+  if(rep.qstat) parts.push('练习统计 '+rep.qstat+' 题');
+  rep.note = parts.length ? '增量导入：'+parts.join('，') : '增量导入完成：没有发现新内容（已按内容去重）';
+  return rep;
+}
+
+/* ---------------- 版本快照（IndexedDB，本浏览器内） ---------------- */
+const SNAP_DB='ecp-snapshots', SNAP_STORE='snaps', SNAP_AUTO_MAX=20;
+function snapOpen(){
+  return new Promise((res,rej)=>{
+    const r=indexedDB.open(SNAP_DB,1);
+    r.onupgradeneeded=()=>{ r.result.createObjectStore(SNAP_STORE,{keyPath:'id'}); };
+    r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error||new Error('IndexedDB 打开失败'));
+  });
+}
+/* 在一个事务里执行 st=>IDBRequest，事务完成后返回 request.result */
+function snapTx(mode, fn){
+  return snapOpen().then(db=>new Promise((res,rej)=>{
+    const tx=db.transaction(SNAP_STORE,mode); const st=tx.objectStore(SNAP_STORE);
+    let req;
+    try{ req=fn(st); }catch(e){ rej(e); return; }
+    tx.oncomplete=()=>{ db.close(); res(req&&req.constructor&&req.result!==undefined?req.result:undefined); };
+    tx.onerror=()=>{ db.close(); rej(tx.error||new Error('快照读写失败')); };
+  }));
+}
+/* label=备注；trigger='manual'（长期保留）| 'auto'（滚动保留最近 20 份） */
+async function snapSave(label, trigger){
+  const text=JSON.stringify(collectAllData());
+  const snap={ id:'sn'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),
+    at:Date.now(), label:String(label||''), trigger:trigger==='auto'?'auto':'manual',
+    size:text.length, h:dataFp(text), text };
+  await snapTx('readwrite', st=>st.put(snap));
+  await snapPrune();
+  return snap.id;
+}
+/* 自动快照（危险操作前调用）：内容与最近一份相同时跳过。
+ * 返回：新建快照的 id；内容没变返回 null；建不出来（隐私模式、存储被禁、配额满）返回 false——要判断就走 snapGuard */
+async function snapAuto(reason){
+  try{
+    const text=JSON.stringify(collectAllData()); const h=dataFp(text);
+    const list=await snapTx('readonly', st=>st.getAll());
+    const last=(list||[]).slice().sort((a,b)=>b.at-a.at)[0];
+    if(last && last.h===h) return null;
+    return await snapSave(reason||'自动快照','auto');
+  }catch(e){ console.warn('[snapshot]',e); return false; }
+}
+/* 破坏性操作前的快照闸门：建得出快照（或最近一份内容相同）直接放行；建不出来时把「这一步没有后悔药」说清楚，
+ * 由用户决定是否继续。旧写法是失败只写 console、操作照常执行——确认框里承诺的「操作前会自动快照，可撤销」，
+ * 恰恰在隐私模式、存储被系统回收这类环境下落空 */
+async function snapGuard(reason){
+  if(await snapAuto(reason)!==false) return true;
+  return !!await ecConfirm('无法创建自动快照：当前浏览器不支持或本地存储不可用，「'+(reason||'本次操作')+'」这一步将无法撤销。仍要继续吗？',{danger:true,okText:'仍然继续'});
+}
+async function snapList(){
+  const all=await snapTx('readonly', st=>st.getAll());
+  return (all||[]).map(s=>({ id:s.id, at:s.at, label:s.label, trigger:s.trigger, size:s.size, h:s.h }))
+    .sort((a,b)=>b.at-a.at);
+}
+async function snapGet(id){
+  const all=await snapTx('readonly', st=>st.getAll());
+  return (all||[]).find(s=>s.id===id)||null;
+}
+async function snapDelete(id){ await snapTx('readwrite', st=>st.delete(id)); }
+async function snapPrune(){
+  const all=await snapTx('readonly', st=>st.getAll());
+  const autos=(all||[]).filter(s=>s.trigger==='auto').sort((a,b)=>b.at-a.at);
+  const drop=autos.slice(SNAP_AUTO_MAX);
+  if(drop.length) await snapTx('readwrite', st=>{ drop.forEach(s=>st.delete(s.id)); });
+}
+/* 恢复：先自动快照当前状态（可再换回），再整体写回快照内容；调用方负责刷新页面 */
+async function snapRestore(id){
+  const snap=await snapGet(id); if(!snap) throw new Error('快照不存在');
+  const curText=JSON.stringify(collectAllData());
+  if(dataFp(curText)!==snap.h){
+    const pre={ id:'sn'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),
+      at:Date.now(), label:'恢复「'+(snap.label||fmtT(snap.at))+'」前的自动快照', trigger:'auto',
+      size:curText.length, h:dataFp(curText), text:curText };
+    await snapTx('readwrite', st=>st.put(pre));
+    await snapPrune();
+  }
+  const payload=JSON.parse(snap.text);
+  Object.keys(localStorage).filter(k=>k.startsWith('ecp:')).forEach(k=>localStorage.removeItem(k));
+  for(const [k,v] of Object.entries(payload)) DB.write(k,v);
+}
+
+/* ---------------- 保险库挂载（File System Access，Chrome/Edge） ----------------
+ * 挂载 = 关联一个 .ecvault 文件：解密并入本地后，每次数据改动防抖 3 秒自动
+ * 重新加密写回文件（本工具数据为准）。解密密钥以「非可导出 CryptoKey 对象」
+ * 存 IndexedDB（不落明文密码）；浏览器重启后到设置页重新授权一次文件即恢复同步 */
+function vaultSupported(){ return typeof window.showOpenFilePicker === 'function'; }
+const MOUNT_DB='ecp-mount', MOUNT_STORE='mount';
+function mountOpenDB(){
+  return new Promise((res,rej)=>{
+    const r=indexedDB.open(MOUNT_DB,1);
+    r.onupgradeneeded=()=>{ r.result.createObjectStore(MOUNT_STORE); };
+    r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error||new Error('挂载存储打开失败'));
+  });
+}
+function mountTx(mode, fn){
+  return mountOpenDB().then(db=>new Promise((res,rej)=>{
+    const tx=db.transaction(MOUNT_STORE,mode); const st=tx.objectStore(MOUNT_STORE);
+    let req;
+    try{ req=fn(st); }catch(e){ rej(e); return; }
+    tx.oncomplete=()=>{ db.close(); res(req&&req.result!==undefined?req.result:undefined); };
+    tx.onerror=()=>{ db.close(); rej(tx.error||new Error('挂载存储读写失败')); };
+  }));
+}
+let MOUNT=null;      /* 已授权生效的挂载：{name,key,salt,iter,handle,lastSync} */
+let MOUNT_REC=null;  /* IndexedDB 里的挂载记录（可能尚未授权） */
+async function mountProbe(){ try{ MOUNT_REC=await mountTx('readonly', st=>st.get('vault')); }catch(_){ MOUNT_REC=null; } return MOUNT_REC; }
+async function mountStoreRec(rec){ MOUNT_REC=rec; await mountTx('readwrite', st=>st.put(rec,'vault')); }
+async function mountClearRec(){ MOUNT_REC=null; await mountTx('readwrite', st=>st.delete('vault')); }
+/* 选一个 .ecvault 文件（用户手势内调用） */
+async function mountPick(){
+  const [handle]=await window.showOpenFilePicker({
+    types:[{ description:'备考保险库（.ecvault）', accept:{ 'application/json':['.ecvault'] } }],
+    multiple:false });
+  return handle;
+}
+/* 解锁：读文件 → 密码解密 → 保存可复用密钥与句柄，返回解密载荷 */
+async function mountUnlock(handle, password){
+  const file=await handle.getFile();
+  const env=JSON.parse(await file.text());
+  const payload=await vaultDecrypt(env, password);
+  const key=await vaultDeriveKey(password, ecUb64(env.kdf.salt), env.kdf.iter||VAULT_ITER);
+  MOUNT={ name:file.name, key, salt:env.kdf.salt, iter:env.kdf.iter||VAULT_ITER, handle, lastSync:Date.now() };
+  await mountStoreRec({ ...MOUNT });
+  return payload;
+}
+/* 用挂载密钥重新加密全量数据并写回文件 */
+async function mountSync(){
+  if(!MOUNT) return false;
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const plain=new TextEncoder().encode(JSON.stringify(vaultPayload('full')));
+  const ct=new Uint8Array(await crypto.subtle.encrypt({ name:'AES-GCM', iv }, MOUNT.key, plain));
+  const env={ fmt:'ecvault', v:1,
+    kdf:{ name:'PBKDF2', hash:'SHA-256', iter:MOUNT.iter, salt:MOUNT.salt },
+    cipher:{ name:'AES-GCM', iv:ecB64(iv) }, data:ecB64(ct) };
+  const w=await MOUNT.handle.createWritable();
+  await w.write(JSON.stringify(env));
+  await w.close();
+  MOUNT.lastSync=Date.now();
+  await mountStoreRec({ ...MOUNT });
+  return true;
+}
+/* 防抖自动同步：任何 DB.write 之后 3 秒无新写入则写回。
+ * 失败不再只写 console：用户以为文件是一直最新的备份，实际一次都没写成——
+ * 弹一次提示并记进挂载状态，恢复成功后自动消除 */
+let MOUNT_TIMER=null, MOUNT_ERR_TOASTED=false;
+function scheduleVaultSync(){
+  if(!MOUNT) return;
+  clearTimeout(MOUNT_TIMER);
+  MOUNT_TIMER=setTimeout(()=>{ mountSync()
+    .then(()=>{ if(MOUNT.lastErr){ MOUNT.lastErr=null; MOUNT_ERR_TOASTED=false; if(typeof renderMountStatus==='function') renderMountStatus(); } })
+    .catch(e=>{ MOUNT.lastErr=String((e&&e.message)||e);
+      if(!MOUNT_ERR_TOASTED){ MOUNT_ERR_TOASTED=true; toast('保险库同步失败：'+MOUNT.lastErr+'——数据仍在浏览器里，文件暂未更新',true); }
+      if(typeof renderMountStatus==='function') renderMountStatus(); }); }, 3000);
+}
+/* 包装 DB.write：所有数据保存点统一触发同步（p02b 在 p01 之后加载，运行时生效） */
+(function(){
+  const orig=DB.write;
+  DB.write=function(k,v){ const r=orig.call(DB,k,v); scheduleVaultSync(); return r; };
+})();
+/* 直接删 localStorage 的路径（覆盖导入/恢复/清空）完成后也需同步：导出 scheduleVaultSync 供调用 */
+addEventListener('pagehide', ()=>{ if(MOUNT){ clearTimeout(MOUNT_TIMER); mountSync().catch(()=>{}); } });
+/* 启动恢复：句柄与密钥从 IndexedDB 读回；权限未授予时由设置页「恢复同步」按钮（用户手势）补授权 */
+async function mountResume(){
+  await mountProbe();
+  if(!MOUNT_REC || !MOUNT_REC.handle) return false;
+  let perm='denied';
+  try{ perm=await MOUNT_REC.handle.queryPermission({ mode:'readwrite' }); }catch(_){ return false; }
+  if(perm!=='granted') return false;
+  MOUNT={ name:MOUNT_REC.name, key:MOUNT_REC.key, salt:MOUNT_REC.salt, iter:MOUNT_REC.iter,
+    handle:MOUNT_REC.handle, lastSync:MOUNT_REC.lastSync||Date.now() };
+  return true;
+}
+async function mountGrant(){   /* 设置页按钮内调用（用户手势） */
+  if(!MOUNT_REC || !MOUNT_REC.handle) return null;
+  const p=await MOUNT_REC.handle.requestPermission({ mode:'readwrite' });
+  if(p!=='granted') return false;
+  MOUNT={ name:MOUNT_REC.name, key:MOUNT_REC.key, salt:MOUNT_REC.salt, iter:MOUNT_REC.iter,
+    handle:MOUNT_REC.handle, lastSync:MOUNT_REC.lastSync||Date.now() };
+  return true;
+}
+async function mountUnlink(){ MOUNT=null; clearTimeout(MOUNT_TIMER); await mountClearRec(); }
+</script>

@@ -1,0 +1,819 @@
+<script>
+/* ================================================================
+ * 模块：模拟考试（整卷限时作答 · 客观题自动判分 · 主观题 AI 三件套）
+ * 数据：ec:mockPapers 试卷库 / ec:mockRuns 考试记录
+ * 试卷节 kind：objective=客观题（自动判分）· case=案例分析 · essay=材料作文
+ * 案例分析/材料作文交卷后可用 AI：答案解析 / 参考答案·范文 / 按要点评分
+ * ================================================================ */
+let MOCK_RUN=null;        /* 当前进行中的考试（RUNS 内对象的引用） */
+let MOCK_VIEW_RUN=null;   /* 成绩页正在查看的 run */
+let MOCK_FOCUS=null;      /* 从统计页台账点入时直达该 run 的成绩页 */
+let MOCK_TIMER=null;      /* 考试倒计时 interval */
+let MOCK_INDEX=[];        /* 考试中题目索引 [{qid,no,q,sec}]（no=卷内全局序号） */
+let MOCK_SAVE_T=null;     /* 主观题自动保存防抖 */
+let RUNS=null;            /* mockRuns 缓存（render 入口统一刷新） */
+/* 整体覆盖 / 合并导入后，模拟考记录缓存一并作废：包一层 vaultRefreshCore（它在 p02b，加载时取不到本分片的 RUNS）。
+ * 单测可能只加载本分片，所以先判存在再包 */
+if(typeof vaultRefreshCore==='function'){ const __ecMockRefresh=vaultRefreshCore; vaultRefreshCore=function(){ __ecMockRefresh(); RUNS=null; }; }
+/* 悬浮计时挂在 body 下：.wrap 有 container-type（布局包含），视图内的 position:fixed 会以 .wrap 为包含块而失效 */
+function mockPillRemove(){ const b=document.getElementById('mockPill'); if(b) b.remove(); }
+
+function getMockPapers(){
+  let p=DB.read('mockPapers',null);
+  if(!p){ p=[buildDemoPaper()]; DB.write('mockPapers',p); }
+  return p;
+}
+function saveMockPapers(p){ DB.write('mockPapers',p); }
+function findPaper(pid){ return getMockPapers().find(p=>p.id===pid)||null; }
+function paperQuestions(p){ const out=[]; (p.sections||[]).forEach(s=>s.questions.forEach(q=>out.push({...q,sec:s}))); return out; }
+/* 取试卷里题目本体引用（paperQuestions 返回的是带 sec 的副本，AI 生成结果必须写回本体） */
+function paperQRef(paper,qid){ for(const s of paper.sections){ const q=s.questions.find(x=>x.qid===qid); if(q) return q; } return null; }
+/* 评分标准串 → 维度数组：'立意站位8、结构逻辑7…' / '立意站位（8分）…' → [{k,full}] */
+function parseRubric(rubric){
+  const out=[]; const re=/([\u4e00-\u9fa5A-Za-z·]+?)\s*[（(]?(\d+)\s*分?[）)]?/g; let m;
+  while((m=re.exec(String(rubric||'')))) out.push({k:m[1],full:+m[2]});
+  return out;
+}
+
+/* ---------------- 内置卷：演示模拟卷（自编演示数据，仅展示模块功能） ---------------- */
+const MOCK_DEMO_SRC={
+  title:'演示·综合能力模拟卷', durationMin:30,
+  rule:'满分 50 分，建议用时 30 分钟。单选、判断错选不得分；多选题须全部选对得满分，少选、多选、错选均不得分；案例分析按要点给分；作文按评分卡四维评分。',
+  advice:'- 本卷为自编演示数据，仅用于体验限时作答与自动判分流程\n- 客观题交卷即判分，主观题可点「AI 评分」按要点给分，或对照参考要点自评\n- 正式备考请在「题库管理」导入自己的题库（CSV / XLSX）',
+  sections:[
+    {name:'一、单项选择题（共4题，每题2分，共8分）',short:'单选题',kind:'objective',scorePer:2,questions:[
+      {type:'single',stem:'世界上最早的纸币「交子」出现在中国哪个朝代？（　）',options:['唐代','宋代','元代','明代'],answer:'B',analysis:'交子出现于北宋时期的四川地区，是世界上最早的纸币。',knowledge:'古代经济'},
+      {type:'single',stem:'太阳系中体积最大的行星是（　）。',options:['地球','木星','土星','海王星'],answer:'B',analysis:'木星是太阳系中体积与质量最大的行星。',knowledge:'天文常识'},
+      {type:'single',stem:'人体缺乏维生素A易患（　）。',options:['夜盲症','坏血病','佝偻病','脚气病'],answer:'A',analysis:'维生素A缺乏影响视紫红质合成，易患夜盲症；坏血病对应维生素C、佝偻病对应维生素D。',knowledge:'健康常识'},
+      {type:'single',stem:'一年中北半球白昼最长的一天是（　）。',options:['春分','夏至','秋分','冬至'],answer:'B',analysis:'夏至日太阳直射北回归线，北半球白昼最长。',knowledge:'地理常识'},
+    ]},
+    {name:'二、多项选择题（共2题，每题3分，共6分）',short:'多选题',kind:'objective',scorePer:3,questions:[
+      {type:'multi',stem:'下列属于「唐宋八大家」的有（　）。',options:['韩愈','苏轼','李白','欧阳修'],answer:'ABD',analysis:'唐宋八大家为韩愈、柳宗元、欧阳修、苏洵、苏轼、苏辙、王安石、曾巩；李白是唐代诗人，但不属于八大家。',knowledge:'文学常识'},
+      {type:'multi',stem:'下列节气属于春季的有（　）。',options:['立春','惊蛰','芒种','谷雨'],answer:'ABD',analysis:'立春、惊蛰、谷雨属春季，芒种属夏季。',knowledge:'传统文化'},
+    ]},
+    {name:'三、判断题（共2题，每题2分，共4分）',short:'判断题',kind:'objective',scorePer:2,questions:[
+      {type:'judge',stem:'光在真空中的传播速度约为每秒30万公里。（　）',answer:'正确',analysis:'真空光速约为 299792458 米/秒，通常取每秒30万公里。',knowledge:'物理常识'},
+      {type:'judge',stem:'长江是世界第一长河。（　）',answer:'错误',analysis:'长江是中国第一长河、世界第三长河。',knowledge:'地理常识'},
+    ]},
+    {name:'四、案例分析题（1题，共10分）',short:'案例分析',kind:'case',scorePer:10,questions:[
+      {type:'case',stem:'案例分析·社区共享停车',material:'某社区停车位紧张，居民之间因占位问题多次发生争执。社区居委会拟推行「错峰共享停车」方案：白天引导错时开放单位院内车位，夜间组织居民轮停。方案公示后，有居民担心执行不公平，也有单位顾虑安全责任。',
+       asks:[{text:'请分析推行该方案可能遇到的主要困难。',score:4},{text:'如果你是社区工作者，请提出两条改进建议，并说明理由。',score:6}],
+       refPoints:'【参考要点】\n1）主要困难：①利益协调难——车位供需缺口大，轮停规则易引发新的不公平感；②信任建立难——单位担心开放带来的安全与管理责任；③执行监督难——错峰时段的秩序维护需要持续投入。\n2）改进建议：①规则先行——公示轮停次序与登记办法，引入楼栋代表参与监督，增强公平性与透明度；②责任分担——与参与单位签订协议明确安全责任边界，可引入保险或第三方管理降低单位顾虑。\n【评分参考】每点2—3分，言之有理即可给分。',
+       hint:'易错点：只谈居民矛盾、忽视单位侧顾虑；建议空泛、缺少可操作步骤。'},
+    ]},
+    {name:'五、材料作文题（1题，共22分）',short:'材料作文',kind:'essay',scorePer:22,questions:[
+      {type:'essay',stem:'材料作文·数字时代的终身学习',score:22,
+       material:'短视频课程、AI 答疑、线上社区共学……数字技术让学习的门槛不断降低，也让人更容易在碎片化信息中浅尝辄止。有人说「人人都能随时学习」，也有人说「越方便，越难深入」。',
+       requirement:'结合给定材料，联系实际，以「数字时代的终身学习」为题，写一篇600字左右的短论。要求：观点明确，结构完整，语言流畅。',
+       rubric:'立意站位（6分）、结构逻辑（6分）、论证深度（6分）、语言表达（4分）',
+       refTitles:'《把「随时学」变成「学得深」》《为碎片信息搭一座体系之桥》',
+       refOutline:'三段式：\n1. 开头（100字）：由「随时学」与「难深入」的张力切入，提出中心论点——工具便利不等于学习成效，终身学习需要主动的系统化安排\n2. 主体（350字）：分论点一，数字工具放大了学习机会，碎片时间是「入口」而非「全部」；分论点二，深入学习依赖目标管理与输出（写作、复述、实践），要主动为碎片信息建立体系\n3. 结尾（150字）：呼应标题，把「终身」落在习惯与方法的可持续上'},
+    ]},
+  ],
+  warnings:[
+    {sec:2,no:1,trap:'把李白当成「唐宋八大家」',fix:'八大家按散文成就入选：韩愈、柳宗元、欧阳修、苏洵、苏轼、苏辙、王安石、曾巩'},
+    {sec:3,no:2,trap:'长江是世界第几长河记混',fix:'尼罗河、亚马逊河之后居第三；中国第一'}
+  ]
+};
+function buildDemoPaper(){ return normalizeMockPaper(MOCK_DEMO_SRC); }
+
+/* ---------------- 试卷归一化（内置卷种子与 JSON 导入共用） ---------------- */
+function normalizeMockPaper(raw){
+  raw=raw||{};
+  const pid='mp'+uid();
+  const dmRaw=Math.round(+raw.durationMin||+raw.时长||0);   /* 负数/0/非数字都回退默认时长 */
+  const p={ id:pid, title:String(raw.title||raw.标题||'未命名模拟卷').trim()||'未命名模拟卷', createdAt:Date.now(),
+    durationMin:dmRaw>0?dmRaw:120,
+    rule:String(raw.rule||raw.评分规则||''), advice:String(raw.advice||raw.建议||''), sections:[] };
+  p.warnings=(Array.isArray(raw.warnings)?raw.warnings:[]).map(w=>({
+    sec:Math.max(1,+w.sec||1), no:Math.max(1,+w.no||1),
+    trap:String(w.trap||w.易错点||''), fix:String(w.fix||w.纠偏||'') })).filter(w=>w.trap||w.fix);
+  let maxScore=0;
+  for(const s of (raw.sections||raw.节||[])){
+    const kind=(s.kind==='case'||s.kind==='essay')?s.kind:'objective';
+    const sec={id:uid(), name:String(s.name||'').trim(), short:String(s.short||'').trim(), kind,
+      scorePer:+s.scorePer||0, questions:[]};
+    for(const q of (s.questions||s.题目||[])){
+      const qid=pid+'-'+p.sections.length+'-'+sec.questions.length;
+      const no=String(sec.questions.length+1);
+      if(kind==='objective'){
+        const tRaw=String(q.type||q.题型||'').replace(/\s/g,'');
+        const type=TYPE_MAP[tRaw]||({single:'single',multi:'multi',judge:'judge'})[tRaw];
+        if(!type) throw new Error('客观题题型无效（'+tRaw+'）');
+        const stem=String(q.stem||q.题干||'').trim();
+        const ansRaw=String(q.answer!=null?q.answer:(q.ans==null?'':q.ans)).trim();
+        const ans=normAnswer(type,ansRaw);
+        if(!stem) throw new Error('第'+(sec.questions.length+1)+'题缺少题干');
+        if(!ans) throw new Error('第'+(sec.questions.length+1)+'题答案无效：「'+ansRaw.slice(0,20)+'」——'
+          +(type==='single'?'单选题答案须为单个字母（如 B）':type==='multi'?'多选题答案须为字母组合（如 ABD 或 A、C）':'判断题答案须为 正确/错误'));
+        const opts=type==='judge'?[]:(q.options||q.opts||q.选项||[]).map(x=>String(x).trim()).filter(Boolean);
+        if(type!=='judge'&&(opts.length<2||[...ans].some(L=>!opts[L.charCodeAt(0)-65]))) throw new Error('客观题选项与答案不匹配');
+        sec.questions.push({qid,no,type,stem,opts,ans,analysis:String(q.analysis||q.解析||''),
+          knowledge:String(q.knowledge||q.考点||''), score:+q.score||sec.scorePer||2});
+      }else if(kind==='case'){
+        const asks=(q.asks||q.设问||[]).map(a=>typeof a==='string'?{text:a,score:0}:{text:String(a.text||''),score:+a.score||0});
+        if(!asks.length) throw new Error('案例分析题缺少设问（asks）');
+        sec.questions.push({qid,no,type:'case',stem:String(q.stem||q.题目||''),material:String(q.material||q.材料||''),asks,
+          refPoints:String(q.refPoints||q.评分要点||''),hint:String(q.hint||''),score:asks.reduce((n,a)=>n+a.score,0)});
+      }else{
+        const material=String(q.material||q.材料||''), requirement=String(q.requirement||q.要求||q.写作要求||'');
+        if(!material&&!requirement) throw new Error('材料作文题缺少材料与要求');
+        const rubric=String(q.rubric||q.评分标准||'');
+        sec.questions.push({qid,no,type:'essay',stem:String(q.stem||'阅读以下材料，按要求写作'),
+          material,requirement,rubric,dims:parseRubric(rubric),
+          refTitles:String(q.refTitles||q.参考标题||''),refOutline:String(q.refOutline||q.参考提纲||''),
+          score:+q.score||25});
+      }
+    }
+    if(!sec.questions.length) continue;
+    if(!sec.short) sec.short=kind==='case'?'案例分析':kind==='essay'?'材料作文':(sec.name||'客观题').replace(/[（(].*?$/,'');
+    maxScore+=sec.questions.reduce((n,q)=>n+(+q.score||0),0);
+    p.sections.push(sec);
+  }
+  if(!p.sections.length) throw new Error('试卷没有任何题目节（sections）');
+  p.totalScore=maxScore;
+  return p;
+}
+/* ---------------- 试卷导出（可回导的 JSON 模板） ----------------
+ * 剥离 qid/no 等运行时字段与 AI 生成内容（aiAnalysis/refAnswer，导入后可重新生成），
+ * 其余字段原样保留；导出对象可直接传 normalizeMockPaper 回导 */
+function mockExportObj(p){
+  return { title:p.title, durationMin:p.durationMin, rule:p.rule||'', advice:p.advice||'',
+    sections:p.sections.map(s=>({ name:s.name, short:s.short, kind:s.kind, ...(s.scorePer?{scorePer:s.scorePer}:{}),
+      questions:s.questions.map(q=>{
+        if(s.kind==='objective') return { type:q.type, stem:q.stem, options:q.opts, answer:q.ans,
+          analysis:q.analysis||'', knowledge:q.knowledge||'', ...(q.score?{score:q.score}:{}) };
+        if(s.kind==='case') return { stem:q.stem||'', material:q.material||'',
+          asks:q.asks.map(a=>({text:a.text,score:a.score})), refPoints:q.refPoints||'', hint:q.hint||'' };
+        return { stem:q.stem||'', material:q.material||'', requirement:q.requirement||'', rubric:q.rubric||'',
+          refTitles:q.refTitles||'', refOutline:q.refOutline||'', ...(q.score?{score:q.score}:{}) };
+      })})),
+    warnings:(p.warnings||[]).map(w=>({sec:w.sec,no:w.no,trap:w.trap,fix:w.fix})) };
+}
+function mockExportTmpl(pid){
+  const p=findPaper(pid);
+  if(!p){ toast('试卷不存在',true); return; }
+  download(p.title+'-试卷模板.json', JSON.stringify(mockExportObj(p),null,1), 'application/json');
+  toast('已导出试卷模板 JSON，可在「导入试卷 JSON」回导或分享给他人');
+}
+
+/* 试卷 JSON 导入（同名校验重名，一份 JSON 也可为多套卷数组） */
+function mockImporter(text){  let j=JSON.parse(text);
+  const arr=Array.isArray(j)?j:(Array.isArray(j.papers)?j.papers:[j]);
+  const papers=getMockPapers();
+  let n=0,skip=0;
+  for(const raw of arr){
+    try{
+      const p=normalizeMockPaper(raw);
+      if(papers.some(x=>x.title===p.title)){ skip++; continue; }
+      papers.push(p); n++;
+    }catch(_){ skip++; }
+  }
+  if(!n) throw new Error('没有有效试卷'+(skip?'（'+skip+' 份无效或与现有试卷重名）':''));
+  saveMockPapers(papers); renderMock();
+  return {msg:'已导入 '+n+' 套试卷'+(skip?'，跳过 '+skip+' 份无效或重名':'')};
+}
+
+/* ---------------- 存取与判分 ---------------- */
+function mockReload(){ RUNS=DB.read('mockRuns',[]); }
+function saveMockRuns(){ DB.write('mockRuns',RUNS); }
+/* 备份合并路径（p02b）使用：绕过缓存直读直写 DB */
+function mockRunsAll(){ return DB.read('mockRuns',[]); }
+function saveMockRunsAll(r){ DB.write('mockRuns',r); RUNS=null; }
+function mockSaveSoon(){ clearTimeout(MOCK_SAVE_T); MOCK_SAVE_T=setTimeout(()=>{ if(RUNS) saveMockRuns(); },500); }
+/* 客观题判分：单选/判断精确匹配；多选按卷面规则「少选、多选、错选均不得分」（同为精确匹配） */
+function mockScoreObjective(paper,run){
+  const perQ={}, secs=[];
+  for(const s of paper.sections){
+    if(s.kind!=='objective') continue;
+    let sg=0, sm=0;
+    for(const q of s.questions){
+      const sel=((run.answers||{})[q.qid]||{}).sel||'';
+      const ok=!!sel&&sel===q.ans;
+      perQ[q.qid]={sel,ok};
+      sg+=ok?(+q.score||0):0; sm+=(+q.score||0);
+    }
+    secs.push({id:s.id,name:s.name,short:s.short||s.name,got:sg,max:sm});
+  }
+  return {perQ,secs,got:secs.reduce((n,s)=>n+s.got,0),max:secs.reduce((n,s)=>n+s.max,0)};
+}
+function mockTotalInfo(run){
+  const paper=findPaper(run.paperId);
+  if(!paper||!run.result) return null;
+  const subj=paperQuestions(paper).filter(q=>q.sec.kind!=='objective');
+  let aiGot=0, scored=0;
+  for(const q of subj){ const ev=(run.result.ai||{})[q.qid]; if(ev&&ev.total!=null){ aiGot+=ev.total; scored++; } }
+  return { paper, obj:run.result.obj, subj, aiGot, pending:subj.length-scored,
+    subjMax:subj.reduce((n,q)=>n+(+q.score||0),0), total:run.result.obj.got+aiGot };
+}
+function mockWarnQids(paper){
+  const map={};
+  (paper.warnings||[]).forEach(w=>{ const s=paper.sections[w.sec-1]; const q=s&&s.questions[w.no-1]; if(q) map[q.qid]=w; });
+  return map;
+}
+function mockAsksText(q){ return q.asks.map((a,i)=>'第'+(i+1)+'问（'+a.score+'分）：'+a.text).join('\n'); }
+/* AI 评分钳制：作文总分不超题目分值；案例各问不超该问分值、总分不超题目分值（AI 偶尔超给分） */
+function clampAiScore(q,j,isE){
+  const cap=+q.score||0;
+  if(isE){
+    const dims={}; for(const [k,val] of Object.entries(j.scores||{})) dims[k]=+val||0;
+    let total=j.total!=null?+j.total:Object.values(dims).reduce((a,b)=>a+b,0);
+    if(cap) total=Math.max(0,Math.min(total,cap));
+    return {kind:'essay',total,dims};
+  }
+  const asks=(Array.isArray(j.asks)?j.asks:[]).map((a,i)=>{
+    const exp=(q.asks||[])[(+a.idx||i+1)-1]||{};
+    const s=Math.max(0,+a.score||0);
+    return {idx:+a.idx||i+1, score:exp.score!=null?Math.min(s,+exp.score||0):s, comment:String(a.comment||'')};
+  });
+  let total=j.total!=null?Math.max(0,+j.total):asks.reduce((n,a)=>n+a.score,0);
+  if(cap) total=Math.min(total,cap);
+  return {kind:'case',total,asks};
+}
+function mockAnswerText(run,q){
+  const a=(run.answers||{})[q.qid]||{};
+  if(q.type==='essay') return a.text||'';
+  return q.asks.map((ask,i)=>{ const t=((a.texts||[])[i]||'').trim(); return '第'+(i+1)+'问：'+(t||'（未作答）'); }).join('\n\n');
+}
+
+/* ---------------- 视图路由 ---------------- */
+function renderMock(){
+  mockReload();
+  const v=$('#view-mock'); if(!v) return;
+  clearInterval(MOCK_TIMER);
+  mockPillRemove();
+  if(MOCK_FOCUS){
+    const rid=MOCK_FOCUS; MOCK_FOCUS=null;
+    const r=RUNS.find(x=>x.id===rid);
+    if(r&&r.status==='done'){ renderMockResult(r); return; }
+  }
+  const ongoing=RUNS.find(r=>r.status==='ongoing');
+  if(ongoing){
+    if(!findPaper(ongoing.paperId)){ RUNS=RUNS.filter(r=>r.id!==ongoing.id); saveMockRuns(); }
+    else if(ongoing.endAt&&Date.now()>ongoing.endAt){ MOCK_RUN=ongoing; finishMock(true); return; }
+    else{ MOCK_RUN=ongoing; renderMockExam(); return; }
+  }
+  MOCK_RUN=null;
+  renderMockHome(v);
+}
+
+/* ---------------- 首页：试卷列表 + 考试记录 ---------------- */
+function mockPaperCardHtml(p){
+  const parts=p.sections.map(s=>{
+    const sc=s.questions.reduce((n,q)=>n+(+q.score||0),0);
+    return (s.short||s.name||'')+' '+s.questions.length+'题'+sc+'分';
+  }).join(' · ');
+  return `<div class="card">
+    <h3>${ic('file-text')} ${esc(p.title)} <span class="tag">${p.totalScore} 分</span><span class="tag">${ic('timer')} ${p.durationMin} 分钟</span></h3>
+    <div class="small muted">${esc(parts)}</div>
+    ${p.rule?`<div class="small muted" style="margin-top:4px">${esc(p.rule)}</div>`:''}
+    <div class="row" style="margin-top:10px">
+      <button class="btn primary" data-mstart="${esc(p.id)}">${ic('play')} 开始考试</button>
+      <button class="btn sm" data-mexport="${esc(p.id)}" title="导出为可回导的 JSON 试卷模板">${ic('download')} 导出模板</button>
+      <button class="btn sm danger" data-mdelpaper="${esc(p.id)}">${ic('trash-2')} 删除</button>
+    </div></div>`;
+}
+function renderMockHome(v){
+  const papers=getMockPapers();
+  const runs=RUNS.filter(r=>r.status==='done').sort((a,b)=>(b.endAt||b.at)-(a.endAt||a.at));
+  v.innerHTML=`<div class="modbar">
+    <h3>${ic('clipboard-list')} 模拟考试</h3><span class="tag">${papers.length} 套卷</span>
+    <button class="btn sm" style="margin-left:auto" id="mockImpBtn">${ic('upload')} 导入试卷 JSON</button></div>
+  <div class="duo"><div class="duo-main">
+    ${papers.length?papers.map(p=>mockPaperCardHtml(p)).join('')
+      :`<div class="card"><div class="empty"><div class="em">${ic('clipboard-list')}</div>还没有模拟卷，点右上角「导入试卷 JSON」。</div></div>`}
+    ${runs.length?`<div class="card"><h3>${ic('history')} 考试记录 <span class="tag">${runs.length} 次</span>
+      <span class="small muted" style="font-weight:400">点击记录查看成绩详情</span></h3>
+      ${runs.map(r=>{const t=mockTotalInfo(r); const shown=t&&t.pending===0;
+        return `<div class="favrow" data-mopen="${esc(r.id)}">
+          <span class="muted small" style="white-space:nowrap">${fmtT(r.endAt||r.at)}</span>
+          <div style="flex:1;min-width:0">
+            <div class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc((t&&t.paper.title)||r.paperTitle||'模拟卷')}</div>
+            <div class="small muted">${fmtDur(r.durMs||0)} · 客观 ${t?t.obj.got+' / '+t.obj.max:'—'}${t&&t.pending?` · <span class="gold">${t.pending} 题待AI评分</span>`:''}</div>
+          </div>
+          ${shown?`<b class="${t.total>=85?'green':t.total>=70?'gold':'red'}">${t.total} 分</b>`:'<span class="tag gold">待评分</span>'}
+          <button class="btn sm danger" data-mdelrun="${esc(r.id)}" title="删除该记录">${ic('trash-2')}</button>
+        </div>`;}).join('')}</div>`:''}
+  </div>
+  <aside class="duo-rail">
+    <div class="card"><h3>${ic('info')} 怎么用</h3>
+      <details class="hintfold"><summary>五步使用说明</summary><div class="hfbody small">
+      ① 点「开始考试」进入整卷限时作答（到时自动交卷）；<br>
+      ② 客观题点选作答，案例分析 / 材料作文在文本框作答，全部自动保存，中途可离开再续考；<br>
+      ③ 交卷后客观题自动判分（多选须全对方得分）；<br>
+      ④ 案例分析与材料作文在成绩页可用 <b>AI 三件套</b>：AI 答案解析 / AI 参考答案·范文 / AI 按要点评分；<br>
+      ⑤ 成绩页附高频错题预警与估分建议。</div></details></div>
+    <div id="mockImpBox" style="display:none"></div>
+  </aside>
+  <div class="rgrip" data-colgrip="rail" title="拖动调节右栏宽度"></div></div>`;
+  $$('[data-mstart]').forEach(b=>b.onclick=()=>startMock(b.dataset.mstart));
+  $$('[data-mexport]').forEach(b=>b.onclick=()=>mockExportTmpl(b.dataset.mexport));
+  $$('[data-mdelpaper]').forEach(b=>b.onclick=async()=>{
+    const p=findPaper(b.dataset.mdelpaper); if(!p) return;
+    const n=RUNS.filter(r=>r.paperId===p.id).length;
+    if(!await ecConfirm('删除试卷「'+p.title+'」？'+(n?'其 '+n+' 条考试记录会一并删除。':''),{danger:true,okText:'删除'})) return;
+    if(!await snapGuard('删除模拟卷「'+p.title+'」前')) return;   /* 建不出快照时弹窗让用户决定，点了取消就中止 */
+    saveMockPapers(getMockPapers().filter(x=>x.id!==p.id));
+    RUNS=RUNS.filter(r=>r.paperId!==p.id); saveMockRuns();
+    renderMock(); toast('已删除试卷'); });
+  $$('[data-mdelrun]').forEach(b=>b.onclick=async()=>{
+    if(!await ecConfirm('删除这条考试记录？成绩与AI评分将一并删除。',{danger:true,okText:'删除'})) return;
+    RUNS=RUNS.filter(x=>x.id!==b.dataset.mdelrun); saveMockRuns(); renderMock(); });
+  $$('[data-mopen]').forEach(r=>r.onclick=e=>{
+    if(e.target.closest('[data-mdelrun]')) return;
+    const run=RUNS.find(x=>x.id===r.dataset.mopen);
+    if(run&&run.status==='done') renderMockResult(run); });
+  const ib=$('#mockImpBtn'); if(ib) ib.onclick=()=>{
+    const box=$('#mockImpBox');
+    if(box.dataset.open){ box.dataset.open=''; box.style.display='none'; box.innerHTML=''; return; }
+    box.dataset.open='1'; box.style.display='block';
+    box.innerHTML=importPanelHtml('mkimp','一份 JSON = 一套完整模拟卷（objective / case / essay 三种节，结构见模板）');
+    bindImportPanel('mkimp',IMPORT_TEMPLATES.mock.file,IMPORT_TEMPLATES.mock.obj,mockImporter);
+  };
+}
+
+/* ---------------- 考试进行页 ---------------- */
+function startMock(pid){
+  const paper=findPaper(pid); if(!paper){ toast('试卷不存在',true); return; }
+  if(RUNS.some(r=>r.status==='ongoing')){ toast('已有进行中的考试，请先完成它',true); return; }
+  const run={id:uid(),paperId:pid,paperTitle:paper.title,at:Date.now(),
+    endAt:Date.now()+paper.durationMin*60000,status:'ongoing',answers:{}};
+  RUNS.push(run); saveMockRuns();
+  MOCK_RUN=run;
+  renderMockExam();
+  toast('考试开始，共 '+paper.durationMin+' 分钟，到时自动交卷');
+  window.scrollTo(0,0);
+}
+function mockObjQHtml(q,gno){
+  const a=(MOCK_RUN.answers[q.qid]||{}).sel||'';
+  const typeName={single:'单选题',multi:'多选题',judge:'判断题'}[q.type];
+  const opts=q.type==='judge'
+    ?`<div class="opts">${['正确','错误'].map(k=>`<div class="opt judge${a===k?' sel':''}" data-mopt="${k}"><span class="lt">${k==='正确'?ic('check'):ic('x')}</span> ${k==='正确'?'正 确':'错 误'}</div>`).join('')}</div>`
+    :`<div class="opts">${q.opts.map((t,i)=>{const L=String.fromCharCode(65+i);
+        return `<div class="opt${a.includes(L)?' sel':''}" data-mopt="${L}"><span class="lt">${L}</span><span style="flex:1">${esc(t)}</span></div>`;}).join('')}</div>`
+      +(q.type==='multi'?'<div class="small muted" style="margin-top:8px">多选题：点选所有你认为正确的选项；少选、多选、错选均不得分</div>':'');
+  return `<div class="card qcard" data-mq="${esc(q.qid)}" id="mq-${esc(q.qid)}" style="scroll-margin-top:12px">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+      <span class="tag ${q.type==='single'?'blue':q.type==='multi'?'red':'green'}">${typeName}</span>
+      <span class="tag">${esc(q.score)} 分</span>
+      <span class="muted small" style="margin-left:auto">第 ${gno} 题 · 卷内第 ${esc(q.no)} 题</span>
+    </div>
+    <div class="qstem">${esc(q.stem)}</div>
+    ${opts}
+  </div>`;
+}
+function mockCaseExamHtml(q,gno){
+  const texts=((MOCK_RUN.answers[q.qid]||{}).texts)||[];
+  return `<div class="card qcard" data-mq="${esc(q.qid)}" id="mq-${esc(q.qid)}" style="scroll-margin-top:12px">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+      <span class="tag red">案例分析题</span><span class="tag">${esc(q.score)} 分</span>
+      <span class="muted small" style="margin-left:auto">第 ${gno} 题</span></div>
+    ${q.stem?`<div style="font-size:16.5px;font-weight:700;margin-bottom:6px">${esc(q.stem)}</div>`:''}
+    <div class="mqmat">${esc(q.material||'')}</div>
+    ${q.asks.map((ask,i)=>`<label class="field" style="margin-top:10px;margin-bottom:0"><b>第${i+1}问（${esc(ask.score)}分）· ${esc(ask.text)}</b>
+      <textarea class="ivans" data-mta="${esc(q.qid)}" data-idx="${i}" placeholder="按要点分条作答…">${esc(texts[i]||'')}</textarea></label>`).join('')}
+  </div>`;
+}
+function mockEssayExamHtml(q,gno){
+  const a=MOCK_RUN.answers[q.qid]||{}; const n=cnLen(a.text||'');
+  return `<div class="card qcard" data-mq="${esc(q.qid)}" id="mq-${esc(q.qid)}" style="scroll-margin-top:12px">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+      <span class="tag gold">材料作文题</span><span class="tag">${esc(q.score)} 分</span>
+      <span class="muted small" style="margin-left:auto">第 ${gno} 题</span></div>
+    <div class="mqmat">${esc(q.material||'')}</div>
+    <div class="analysis" style="margin-top:8px"><b>写作要求：</b>${esc(q.requirement||'')}</div>
+    <div style="display:flex;align-items:center;gap:8px;margin-top:10px">
+      <span class="tag ${n>=1000?'green':n>=500?'gold':'red'}" id="wc-${esc(q.qid)}">${n} 汉字</span>
+      <span class="small muted">标题与正文均在此作答 · 随打随存</span></div>
+    <textarea class="essay" data-mta="${esc(q.qid)}" data-wc="wc-${esc(q.qid)}" placeholder="在此撰写文章…（标题、分论点、开头结尾均在此作答）">${esc(a.text||'')}</textarea>
+  </div>`;
+}
+function renderMockExam(){
+  const v=$('#view-mock');
+  const run=MOCK_RUN;
+  const paper=findPaper(run.paperId);
+  MOCK_INDEX=[]; let gno=0;
+  const mainHtml=paper.sections.map((s,si)=>{
+    const head=`<div class="card" style="padding:12px 18px"><h3 style="margin:0">${esc(s.name||('第'+(si+1)+'部分'))}
+      <span class="tag">${s.questions.length} 题 · ${s.questions.reduce((n,q)=>n+(+q.score||0),0)} 分</span>
+      ${s.questions.some(q=>q.type==='multi')?'<span class="tag gold">多选少选、错选不得分</span>':''}</h3></div>`;
+    const body=s.questions.map(q=>{
+      gno++; MOCK_INDEX.push({qid:q.qid,no:gno,q,sec:s});
+      if(s.kind==='objective') return mockObjQHtml(q,gno);
+      if(s.kind==='case') return mockCaseExamHtml(q,gno);
+      return mockEssayExamHtml(q,gno);
+    }).join('');
+    return head+body;
+  }).join('');
+  /* 窄容器时右栏掉到题目下方，悬浮计时 pill 保证答题全程可见剩余时间；
+   * 挂 body 下（.wrap 的布局包含会让视图内 fixed 失效），先清旧的再按需重建 */
+  mockPillRemove();
+  if($('#mainWrap').clientWidth<=839){
+    const pill=document.createElement('div'); pill.id='mockPill'; pill.style.display='flex';
+    pill.innerHTML=`${ic('timer')}<span id="mockPillTx">--:--</span>`;
+    document.body.appendChild(pill);
+  }
+  v.innerHTML=`<div class="modbar">
+    <h3>${ic('clipboard-list')} ${esc(paper.title)}</h3>
+    <span class="tag">${paper.totalScore} 分 · ${paper.durationMin} 分钟</span></div>
+  <div class="duo"><div class="duo-main">${mainHtml}</div>
+  <aside class="duo-rail">
+    <div class="card" style="text-align:center">
+      <div class="small muted">剩余时间</div>
+      <div class="mockclock" id="mockClock">--:--</div>
+      <button class="btn primary" id="mockSubmit" style="margin-top:10px;width:100%">${ic('check')} 交卷</button>
+    </div>
+    <div class="card">
+      <h3>${ic('layout-grid')} 答题卡 <span class="tag" id="mockProg">已答 ${MOCK_INDEX.filter(mockAnswered).length}/${MOCK_INDEX.length}</span></h3>
+      <div class="qnav">${MOCK_INDEX.map(it=>`<a data-ms="${it.no}"${mockAnswered(it)?' class="ans"':''} title="第${it.no}题 · ${it.sec.kind==='objective'?'点击作答':'在左侧文本框作答'}">${it.no}</a>`).join('')}</div>
+      <div class="small muted" style="margin-top:6px">蓝底=已作答，点击格子跳到该题</div>
+    </div>
+    <div class="card"><h3>${ic('info')} 评分规则</h3><div class="small muted">${esc(paper.rule||'按要点给分')}</div></div>
+  </aside>
+  <div class="rgrip" data-colgrip="rail" title="拖动调节右栏宽度"></div></div>`;
+  /* 客观题点选（单选/判断互斥，多选可增删，交卷前可改） */
+  $$('[data-mopt]').forEach(el=>{
+    el.onclick=()=>{
+      if(!MOCK_RUN||MOCK_RUN.status!=='ongoing') return;
+      const card=el.closest('[data-mq]'); if(!card) return;
+      const qid=card.dataset.mq;
+      const it=MOCK_INDEX.find(x=>x.qid===qid); if(!it) return;
+      const a=MOCK_RUN.answers[qid]||(MOCK_RUN.answers[qid]={});
+      const k=el.dataset.mopt;
+      if(it.q.type==='multi'){
+        const set=new Set((a.sel||'').split('').filter(Boolean));
+        set.has(k)?set.delete(k):set.add(k);
+        a.sel=[...set].sort().join('');
+        el.classList.toggle('sel',set.has(k));
+      }else{
+        a.sel=k;
+        card.querySelectorAll('[data-mopt]').forEach(o=>o.classList.toggle('sel',o===el));
+      }
+      saveMockRuns();
+      refreshSheetCell(qid);
+    };
+  });
+  /* 主观题输入（自动保存 + 字数 + 答题卡刷新） */
+  $$('[data-mta]').forEach(ta=>{
+    ta.oninput=()=>{
+      if(!MOCK_RUN||MOCK_RUN.status!=='ongoing') return;
+      const qid=ta.dataset.mta;
+      const a=MOCK_RUN.answers[qid]||(MOCK_RUN.answers[qid]={});
+      if(ta.dataset.idx!==undefined&&ta.dataset.idx!==''){ a.texts=a.texts||[]; a.texts[+ta.dataset.idx]=ta.value; }
+      else a.text=ta.value;
+      mockSaveSoon();
+      if(ta.dataset.wc){ const w=document.getElementById(ta.dataset.wc);
+        if(w){ const n=cnLen(ta.value); w.textContent=n+' 汉字'; w.className='tag '+(n>=1000?'green':n>=500?'gold':'red'); } }
+      refreshSheetCell(qid);
+    };
+  });
+  /* 答题卡跳转 */
+  $$('[data-ms]').forEach(a=>a.onclick=()=>{
+    const it=MOCK_INDEX.find(x=>x.no===+a.dataset.ms); if(!it) return;
+    const el=document.getElementById('mq-'+it.qid);
+    if(el) el.scrollIntoView({behavior:'smooth',block:'start'});
+  });
+  $('#mockSubmit').onclick=()=>finishMock(false);
+  startMockTimer();
+}
+function mockAnswered(it){
+  const a=(MOCK_RUN&&MOCK_RUN.answers)?(MOCK_RUN.answers[it.qid]||{}):{};
+  if(it.sec.kind==='objective') return !!a.sel;
+  if(it.sec.kind==='case') return !!(a.texts||[]).some(t=>t&&t.trim());
+  return !!(a.text&&a.text.trim());
+}
+function refreshSheetCell(qid){
+  const it=MOCK_INDEX.find(x=>x.qid===qid); if(!it) return;
+  const el=document.querySelector('[data-ms="'+it.no+'"]');
+  if(el) el.classList.toggle('ans',mockAnswered(it));
+  const box=$('#mockProg');
+  if(box) box.textContent='已答 '+MOCK_INDEX.filter(mockAnswered).length+'/'+MOCK_INDEX.length;
+}
+function mockUnanswered(){ return MOCK_INDEX.filter(it=>!mockAnswered(it)).length; }
+function startMockTimer(){
+  clearInterval(MOCK_TIMER);
+  const tick=()=>{
+    const el=$('#mockClock');
+    if(!el||!MOCK_RUN||MOCK_RUN.status!=='ongoing'){ clearInterval(MOCK_TIMER); return; }
+    const left=MOCK_RUN.endAt-Date.now();
+    if(left<=0){ el.textContent='00:00'; clearInterval(MOCK_TIMER); finishMock(true); return; }
+    const m=Math.floor(left/60000), s=Math.floor(left/1000)%60;
+    const txt=String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');
+    const warn=left<10*60000?'var(--bad)':left<30*60000?'var(--gold)':'';
+    el.textContent=txt;
+    el.className='mockclock'+(left<10*60000?' red':left<30*60000?' gold':'');
+    const pillTx=$('#mockPillTx');   /* 移动端悬浮计时与右栏时钟同步 */
+    if(pillTx){ pillTx.textContent=txt; pillTx.style.color=warn; }
+  };
+  MOCK_TIMER=setInterval(tick,1000); tick();
+}
+async function finishMock(auto){
+  const run=MOCK_RUN;
+  if(!run||run.status!=='ongoing') return;
+  const paper=findPaper(run.paperId);
+  if(!paper){ toast('试卷已不存在',true); return; }
+  if(!auto){
+    const n=mockUnanswered();
+    if(n&&!(await ecConfirm('还有 '+n+' 题未作答，确定交卷？未答题计 0 分。',{okText:'交卷'}))) return;
+    if(!n&&!(await ecConfirm('确定交卷？交卷后客观题自动判分，主观题可在成绩页用 AI 评分。',{okText:'交卷'}))) return;
+  }
+  clearInterval(MOCK_TIMER);
+  run.status='done'; run.durMs=Date.now()-run.at;
+  run.result={obj:mockScoreObjective(paper,run),ai:(run.result&&run.result.ai)||{}};
+  saveMockRuns();
+  MOCK_RUN=null;
+  if(auto) toast('考试时间到，已自动交卷');
+  renderMockResult(run);
+  window.scrollTo(0,0);   /* 从答题深处交卷，成绩页从顶部看起 */
+}
+
+/* ---------------- 成绩页 ---------------- */
+function mockSecLine(name,got,max,note){
+  const pct=(got!=null&&max)?Math.round(got/max*100):0;
+  const cl=pct>=80?'green':pct>=60?'gold':'red';
+  return `<div class="scoreline"><span class="nm" style="width:86px">${esc(name)}</span>
+    <div class="bar"><i class="${cl}" style="width:${pct}%"></i></div>
+    <span class="vl">${got==null?esc(note||'—'):esc(got)+' / '+esc(max)}</span></div>`;
+}
+function mockScoreChip(ev,full){
+  if(!ev||ev.total==null) return '<span class="tag gold">待AI评分</span>';
+  const r=ev.total/full;
+  return `<span class="tag ${r>=.8?'green':r>=.6?'gold':'red'}">AI 评 ${esc(ev.total)}/${esc(full)}</span>`;
+}
+function mockObjReviewHtml(run,paper){
+  const qs=paperQuestions(paper).filter(q=>q.sec.kind==='objective');
+  const TN={single:'单选',multi:'多选',judge:'判断'};
+  const warnMap=mockWarnQids(paper);
+  const wrongs=qs.filter(q=>run.result.obj.perQ[q.qid]&&!run.result.obj.perQ[q.qid].ok);
+  const rights=qs.filter(q=>run.result.obj.perQ[q.qid]&&run.result.obj.perQ[q.qid].ok);
+  const row=q=>{
+    const p=run.result.obj.perQ[q.qid];
+    return `<div style="padding:10px 0;border-bottom:1px solid var(--line)">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <span class="tag ${q.type==='single'?'blue':q.type==='multi'?'red':'green'}">${TN[q.type]}</span>
+        <span class="tag">${esc(q.sec.short||'')} 第${esc(q.no)}题</span>
+        ${p.ok?'<span class="tag green">答对</span>':`<span class="tag red">你答：${esc(p.sel||'未作答')}</span><span class="tag green">正确：${esc(q.ans)}</span>`}
+        ${warnMap[q.qid]?'<span class="tag gold">高频错题预警</span>':''}
+      </div>
+      <div class="small" style="margin-top:6px">${esc(q.stem)}</div>
+      ${!p.ok&&q.analysis?`<div class="analysis" style="margin-top:6px"><b>解析：</b>${esc(q.analysis)}</div>`:''}
+    </div>`;};
+  return `<div class="card"><h3>${ic('notebook-pen')} 客观题回顾
+    <span class="tag green">对 ${rights.length}</span><span class="tag red">错 ${wrongs.length}</span></h3>
+    ${wrongs.length?wrongs.map(row).join(''):'<div class="small green" style="padding:8px 0">客观题全部答对，稳！</div>'}
+    ${rights.length?`<details class="fold"><summary>答对的 ${rights.length} 题回看</summary><div class="bd">${rights.map(row).join('')}</div></details>`:''}
+  </div>`;
+}
+function mockWarningsHtml(run,paper){
+  const ws=paper.warnings||[]; if(!ws.length) return '';
+  return `<div class="card"><h3>${ic('circle-alert')} 高频错题预警</h3>
+    <div style="overflow-x:auto"><table class="tb"><thead><tr><th>预警题</th><th>易错点</th><th>纠偏要点</th><th></th></tr></thead><tbody>
+    ${ws.map(w=>{
+      const s=paper.sections[w.sec-1]; const q=s&&s.questions[w.no-1];
+      const hit=q&&run.result.obj.perQ[q.qid]&&!run.result.obj.perQ[q.qid].ok;
+      return `<tr${hit?' style="background:var(--bad-weak)"':''}>
+        <td class="small" style="white-space:nowrap">${q?esc((s.short||'')+' '+q.no):'—'}</td>
+        <td class="small">${esc(w.trap)}</td><td class="small">${esc(w.fix)}</td>
+        <td>${hit?'<span class="tag red">你踩中了</span>':''}</td></tr>`;}).join('')}
+    </tbody></table></div></div>`;
+}
+function mockAiToolsHtml(q,ev){
+  const isE=q.type==='essay';
+  return `<div class="row" style="margin-top:12px">
+    <button class="btn sm" data-mai="analysis" data-mq="${esc(q.qid)}">${ic('book-open')} AI ${isE?'审题解析':'答案解析'}${q.aiAnalysis?'（重生成）':''}</button>
+    <button class="btn sm" data-mai="ref" data-mq="${esc(q.qid)}">${ic('sparkles')} AI ${isE?'参考范文':'参考答案'}${q.refAnswer?'（重生成）':''}</button>
+    <button class="btn sm primary" data-mai="score" data-mq="${esc(q.qid)}">${ic('gauge')} AI 评分${ev&&ev.total!=null?'（重评）':''}</button>
+  </div>`;
+}
+function mockAnaFoldHtml(ana){
+  return `<details class="fold"><summary>${ic('book-open')} AI 答案解析
+    <span class="muted small" style="font-weight:400">${ana.at?fmtT(ana.at)+'生成':''}</span></summary>
+    <div class="bd"><div class="aiout"><div class="md">${mdToHtml(ana.md)}</div></div></div></details>`;
+}
+function mockCaseEvalHtml(q,ev){
+  const cls=ev.total/q.score>=.8?'green':ev.total/q.score>=.6?'gold':'red';
+  return `<details class="fold" open><summary>${ic('trophy')} AI 评分：<b class="${cls}">${esc(ev.total)} / ${esc(q.score)} 分</b>
+    <span class="muted small" style="font-weight:400">${ev.at?fmtT(ev.at):''}</span></summary><div class="bd">
+    ${q.asks.map((a,i)=>{
+      const m=((ev.asks||[]).find(x=>+x.idx===i+1))||{}; const sc=+(m.score||0);
+      const pct=a.score?Math.round(sc/a.score*100):0;
+      return `<div class="scoreline"><span class="nm" style="width:64px">第${i+1}问</span>
+        <div class="bar"><i class="${pct>=80?'green':pct>=60?'gold':'red'}" style="width:${pct}%"></i></div>
+        <span class="vl">${sc} / ${a.score}</span></div>
+      ${m.comment?`<div class="small" style="margin:-2px 0 8px;padding:6px 10px;background:var(--soft);border-radius:8px">${esc(m.comment)}</div>`:''}`;}).join('')}
+    ${ev.overall?`<div class="analysis"><b>总评：</b>${esc(ev.overall)}</div>`:''}
+    ${(ev.suggestions&&ev.suggestions.length)?`<div style="margin-top:8px"><b class="small">改进建议：</b><ul class="small" style="margin:4px 0">${ev.suggestions.map(s=>`<li>${esc(s)}</li>`).join('')}</ul></div>`:''}
+  </div></details>`;
+}
+function mockEssayEvalHtml(q,ev){
+  const dims=ev.dims||{};
+  const fulls=(q.dims&&q.dims.length)?q.dims:Object.keys(dims).map(k=>({k,full:0}));
+  const cls=ev.total/q.score>=.8?'green':ev.total/q.score>=.6?'gold':'red';
+  return `<details class="fold" open><summary>${ic('trophy')} AI 评分：<b class="${cls}">${esc(ev.total)} / ${esc(q.score)} 分</b>
+    <span class="muted small" style="font-weight:400">${ev.at?fmtT(ev.at):''}</span></summary><div class="bd">
+    ${fulls.map(d=>{const sc=+(dims[d.k]||0); const pct=d.full?Math.round(sc/d.full*100):0;
+      return `<div class="scoreline"><span class="nm" style="width:86px">${esc(d.k)}</span>
+        <div class="bar"><i class="${pct>=80?'green':pct>=60?'gold':'red'}" style="width:${pct}%"></i></div>
+        <span class="vl">${sc}${d.full?' / '+d.full:''}</span></div>`;}).join('')}
+    ${ev.overall?`<div class="analysis"><b>总评：</b>${esc(ev.overall)}</div>`:''}
+    ${(ev.paras&&ev.paras.length)?`<div style="margin-top:8px"><b class="small">逐段批注：</b>${ev.paras.map(p=>
+      `<div class="small" style="margin:6px 0;padding:6px 10px;background:var(--soft);border-radius:8px"><span class="muted">「${esc((p.quote||'').slice(0,40))}${(p.quote||'').length>40?'…':''}」</span><br>${esc(p.comment||'')}</div>`).join('')}</div>`:''}
+    ${(ev.suggestions&&ev.suggestions.length)?`<div style="margin-top:8px"><b class="small">修改建议：</b><ul class="small" style="margin:4px 0">${ev.suggestions.map(s=>`<li>${esc(s)}</li>`).join('')}</ul></div>`:''}
+  </div></details>`;
+}
+function mockCaseRefHtml(q,ref){
+  return `<details class="fold"><summary>${ic('sparkles')} AI 参考答案
+    <span class="muted small" style="font-weight:400">${ref.at?fmtT(ref.at)+'生成':''}</span></summary><div class="bd">
+    ${(ref.items||[]).length?q.asks.map((a,i)=>{
+      const it=ref.items.find(x=>+x.idx===i+1);
+      return it?`<div style="margin-bottom:10px"><b class="small">第${i+1}问参考答案：</b>
+        <div class="mqmat" style="margin-top:4px">${esc(it.points)}</div></div>`:'';}).join(''):`<div class="mqmat">${esc(ref.tips||'')}</div>`}
+    ${ref.tips&&(ref.items||[]).length?`<div class="small" style="margin-top:6px"><b>作答提示：</b>${esc(ref.tips)}</div>`:''}
+  </div></details>`;
+}
+function mockEssayRefHtml(ref){
+  return `<details class="fold"><summary>${ic('sparkles')} AI 参考范文${ref.title?'：《'+esc(ref.title)+'》':''}
+    <span class="muted small" style="font-weight:400">${ref.at?fmtT(ref.at)+'生成':''}</span></summary><div class="bd">
+    <div class="small muted">约 ${cnLen(ref.text)} 汉字</div>
+    <div style="white-space:pre-wrap;line-height:2;font-size:15px;margin-top:6px">${esc(ref.text)}</div>
+    ${ref.outline?`<div class="analysis" style="margin-top:8px"><b>结构提纲：</b>${esc(ref.outline)}</div>`:''}
+  </div></details>`;
+}
+function mockCaseCardHtml(run,q){
+  const a=run.answers[q.qid]||{};
+  const texts=a.texts||[];
+  const ev=(run.result.ai||{})[q.qid];
+  return `<div class="card">
+    <h3>${ic('file-text')} 案例分析 · ${esc(q.stem||'')} <span class="tag">${esc(q.score)} 分</span> ${mockScoreChip(ev,q.score)}</h3>
+    <details class="fold"><summary>案例背景材料</summary><div class="bd"><div class="mqmat">${esc(q.material||'')}</div></div></details>
+    <div style="margin-top:10px">
+      ${q.asks.map((ask,i)=>`<div style="margin-bottom:10px">
+        <b class="small">第${i+1}问（${esc(ask.score)}分）：</b><span class="small">${esc(ask.text)}</span>
+        <div class="mqmat" style="margin-top:4px;${(texts[i]||'').trim()?'':'color:var(--muted)'}">${esc((texts[i]||'').trim()||'（未作答）')}</div>
+      </div>`).join('')}
+    </div>
+    ${mockAiToolsHtml(q,ev)}
+    ${ev&&ev.total!=null?mockCaseEvalHtml(q,ev):''}
+    ${q.refAnswer?mockCaseRefHtml(q,q.refAnswer):''}
+    ${q.aiAnalysis?mockAnaFoldHtml(q.aiAnalysis):''}
+    ${q.refPoints?`<details class="fold"><summary>${ic('clipboard-list')} 官方评分要点</summary><div class="bd"><div class="mqmat">${esc(q.refPoints)}</div></div></details>`:''}
+    ${q.hint?`<div class="small muted" style="margin-top:8px">${ic('info')} ${esc(q.hint)}</div>`:''}
+  </div>`;
+}
+function mockEssayCardHtml(run,q){
+  const a=run.answers[q.qid]||{};
+  const ev=(run.result.ai||{})[q.qid];
+  const n=cnLen(a.text||'');
+  const dims=q.dims||[];
+  return `<div class="card">
+    <h3>${ic('pen-tool')} 材料作文 <span class="tag">${esc(q.score)} 分</span> ${mockScoreChip(ev,q.score)}</h3>
+    ${q.stem&&q.stem!=='阅读以下材料，按要求写作'?`<div style="font-weight:700;margin-bottom:6px">${esc(q.stem)}</div>`:''}
+    <details class="fold" open><summary>给定材料</summary><div class="bd"><div class="mqmat">${esc(q.material||'')}</div></div></details>
+    <div class="analysis" style="margin-top:10px"><b>写作要求：</b>${esc(q.requirement||'')}</div>
+    ${dims.length?`<div style="margin-top:8px">${dims.map(d=>`<span class="tag" style="margin:2px">${esc(d.k)} ${d.full}分</span>`).join('')}</div>`:''}
+    <div style="margin-top:10px"><b class="small">我的作答</b>
+      <span class="tag ${n>=1000?'green':n>=500?'gold':'red'}" style="margin-left:6px">${n} 汉字</span>
+      <div class="mqmat" style="margin-top:6px;${(a.text||'').trim()?'':'color:var(--muted)'}">${esc((a.text||'').trim()||'（未作答）')}</div></div>
+    ${mockAiToolsHtml(q,ev)}
+    ${ev&&ev.total!=null?mockEssayEvalHtml(q,ev):''}
+    ${q.refAnswer?mockEssayRefHtml(q.refAnswer):''}
+    ${q.aiAnalysis?mockAnaFoldHtml(q.aiAnalysis):''}
+    ${q.refTitles?`<details class="fold"><summary>${ic('star')} 参考标题</summary><div class="bd"><div class="small">${esc(q.refTitles)}</div></div></details>`:''}
+    ${q.refOutline?`<details class="fold"><summary>${ic('clipboard-list')} 参考提纲</summary><div class="bd"><div class="mqmat">${esc(q.refOutline)}</div></div></details>`:''}
+  </div>`;
+}
+function renderMockResult(run){
+  const v=$('#view-mock');
+  clearInterval(MOCK_TIMER);
+  mockPillRemove();
+  const info=mockTotalInfo(run);
+  if(!info){
+    v.innerHTML=`<div class="card"><div class="empty">该成绩对应的试卷已被删除，无法查看详情</div>
+      <div style="text-align:center"><button class="btn" id="mockBack2">返回列表</button></div></div>`;
+    const b=$('#mockBack2'); if(b) b.onclick=()=>renderMock();
+    return;
+  }
+  MOCK_VIEW_RUN=run;
+  const paper=info.paper;
+  const totalCls=info.total>=85?'green':info.total>=70?'gold':'red';
+  const secsHtml=paper.sections.map(s=>{
+    if(s.kind==='objective'){
+      const o=info.obj.secs.find(x=>x.id===s.id)||{got:0,max:0};
+      return mockSecLine(s.short||s.name,o.got,o.max,null);
+    }
+    const q=s.questions[0];
+    const ev=(run.result.ai||{})[q.qid];
+    return mockSecLine(s.short||s.name,ev&&ev.total!=null?ev.total:null,q.score,ev&&ev.total!=null?null:'待AI评分');
+  }).join('');
+  const subjHtml=info.subj.map(q=>q.type==='case'?mockCaseCardHtml(run,q):mockEssayCardHtml(run,q)).join('');
+  v.innerHTML=`<div class="cols">
+    <div class="card span" style="text-align:center;padding:26px 18px">
+      <div class="small muted">${esc(paper.title)} · 用时 ${fmtDur(run.durMs||0)} · ${fmtT(run.endAt||run.at)} 交卷</div>
+      ${info.pending
+        ?`<div style="font-size:38px;font-weight:800;margin:6px 0">${info.obj.got}<small style="font-size:16px;color:var(--muted)"> / ${info.obj.max} 客观分</small></div>
+          <div class="small gold">${ic('info')} ${info.subjMax} 分主观题待 AI 评分——在下方案例分析 / 材料作文卡内点「AI 评分」，完成后此处出总分</div>`
+        :`<div style="font-size:44px;font-weight:800;margin:6px 0" class="${totalCls}">${info.total}<small style="font-size:18px"> / ${paper.totalScore} 分</small></div>`}
+      <div style="max-width:460px;margin:10px auto 0;text-align:left">${secsHtml}</div>
+      <div style="margin-top:18px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+        <button class="btn primary" id="mockAgain">${ic('rotate-ccw')} 重考本卷</button>
+        <button class="btn" id="mockBack">返回列表</button>
+      </div>
+    </div>
+    ${mockObjReviewHtml(run,paper)}
+    ${mockWarningsHtml(run,paper)}
+    ${subjHtml}
+    ${paper.advice?`<div class="card"><h3>${ic('brain')} 估分与复习建议</h3>
+      <div class="aiout"><div class="md">${mdToHtml(paper.advice)}</div></div></div>`:''}
+  </div>`;
+  $('#mockAgain').onclick=()=>startMock(paper.id);
+  $('#mockBack').onclick=()=>{ MOCK_VIEW_RUN=null; renderMock(); };
+  $$('[data-mai]').forEach(b=>b.onclick=()=>mockAI(b.dataset.mai,b.dataset.mq));
+}
+
+/* ---------------- 主观题 AI 三件套（解析 / 参考答案·范文 / 评分） ---------------- */
+async function mockAI(mode,qid){
+  if(!requireAI()) return;
+  const run=MOCK_VIEW_RUN;
+  const info=run&&mockTotalInfo(run);
+  if(!info){ toast('找不到考试记录，请从成绩页操作',true); return; }
+  const papers=getMockPapers();
+  const paper=papers.find(p=>p.id===run.paperId);
+  if(!paper){ toast('试卷不存在',true); return; }
+  const q=paperQuestions(paper).find(x=>x.qid===qid);
+  if(!q||q.sec.kind==='objective'){ toast('题目不存在',true); return; }
+  const qReal=paperQRef(paper,qid);   /* AI 生成结果写回试卷本体（q 是副本） */
+  const isE=q.type==='essay';
+  const btn=document.querySelector('[data-mai="'+mode+'"][data-mq="'+qid+'"]');
+  const restore=()=>{ if(btn){ btn.classList.remove('busy'); btn.innerHTML=btn.dataset.orig||btn.innerHTML; } };
+  if(btn){ btn.dataset.orig=btn.innerHTML; btn.classList.add('busy'); btn.innerHTML=ic('loader-circle','spin')+' 生成中…'; }
+  const fail=msg=>{ restore(); toast(msg,true); };
+  try{
+    if(mode==='score'){
+      const ansText=mockAnswerText(run,q);
+      if(isE){ if(cnLen(ansText)<100){ fail('文章太短（不足100汉字），先作答再评分'); return; } }
+      else if(!ansText.replace(/（未作答）/g,'').trim()){ fail('本题未作答，无法评分'); return; }
+      const vars=isE
+        ?{material:q.material||'',requirement:q.requirement||'',rubric:q.rubric||'',essay:ansText}
+        :{material:q.material||'',asks:mockAsksText(q),
+          refPoints:q.refPoints||'（无官方要点，请先按你的专业判断列出各问给分点，再依此评分）',answer:ansText};
+      const p=buildPrompt(isE?'mockEssayScore':'mockCaseScore',vars);
+      const j=extractJSON(await aiChat([{role:'system',content:p.system},{role:'user',content:p.user}],{feat:isE?'mockEssayScore':'mockCaseScore',temperature:0.3}));
+      run.result.ai=run.result.ai||{};
+      const c=clampAiScore(q,j,isE);
+      if(isE){
+        run.result.ai[q.qid]={...c,overall:String(j.overall||''),
+          paras:Array.isArray(j.paras)?j.paras:[],suggestions:Array.isArray(j.suggestions)?j.suggestions.map(String):[],at:Date.now()};
+      }else{
+        run.result.ai[q.qid]={...c,overall:String(j.overall||''),
+          suggestions:Array.isArray(j.suggestions)?j.suggestions.map(String):[],at:Date.now()};
+      }
+      saveMockRuns(); renderMockResult(run); toast('AI 评分完成');
+    }else if(mode==='ref'){
+      const had=qReal.refAnswer;
+      if(had&&!(await ecConfirm('已生成过'+(isE?'参考范文':'参考答案')+'，重新生成将覆盖，确定？'))){ restore(); return; }
+      const vars=isE
+        ?{material:q.material||'',requirement:q.requirement||'',rubric:q.rubric||''}
+        :{material:q.material||'',asks:mockAsksText(q),
+          refPoints:q.refPoints||'（无官方评分要点，请按专业判断撰写，要点与分值匹配）'};
+      const p=buildPrompt(isE?'mockEssayRef':'mockCaseRef',vars);
+      const j=extractJSON(await aiChat([{role:'system',content:p.system},{role:'user',content:p.user}],{feat:isE?'mockEssayRef':'mockCaseRef',temperature:0.7}));
+      if(isE){
+        const text=String(j.text||'');
+        if(cnLen(text)<300) throw new Error('范文内容太短，请重试');
+        qReal.refAnswer={title:String(j.title||''),text,outline:String(j.outline||''),at:Date.now()};
+      }else{
+        const items=(Array.isArray(j.answers)?j.answers:[]).map((a,i)=>({idx:+a.idx||i+1,points:String(a.points||a.answer||a.text||'')}));
+        if(!items.length) throw new Error('AI 未返回逐问参考答案，请重试');
+        qReal.refAnswer={items,tips:String(j.tips||''),at:Date.now()};
+      }
+      saveMockPapers(papers); renderMockResult(run);
+      toast((isE?'参考范文':'参考答案')+'已生成'+(had?'（已覆盖旧版）':''));
+    }else{
+      const had=qReal.aiAnalysis;
+      if(had&&!(await ecConfirm('已生成过解析，重新生成将覆盖，确定？'))){ restore(); return; }
+      const vars=isE
+        ?{material:q.material||'',requirement:q.requirement||'',rubric:q.rubric||'',refOutline:q.refOutline||'（无）'}
+        :{material:q.material||'',asks:mockAsksText(q),refPoints:q.refPoints||'（无官方评分要点）'};
+      const p=buildPrompt(isE?'mockEssayAnalysis':'mockCaseAnalysis',vars);
+      const txt=await aiChat([{role:'system',content:p.system},{role:'user',content:p.user}],{feat:isE?'mockEssayAnalysis':'mockCaseAnalysis',temperature:0.5});
+      qReal.aiAnalysis={md:String(txt).trim(),at:Date.now()};
+      saveMockPapers(papers); renderMockResult(run);
+      toast('解析已生成'+(had?'（已覆盖旧版）':''));
+    }
+  }catch(e){ fail((mode==='score'?'评分失败：':'生成失败：')+e.message); }
+}
+
+/* ---------------- 统计辅助（数据统计页用） ---------------- */
+function mockStats(){
+  const papers=DB.read('mockPapers',null)||[];
+  const runs=(DB.read('mockRuns',[])||[]).filter(r=>r.status==='done');
+  let latest=null,latestAt=0,best=null;
+  for(const r of runs){
+    const t=mockTotalInfo(r); if(!t) continue;
+    if(t.pending===0&&(best==null||t.total>best)) best=t.total;
+    const at=r.endAt||r.at;
+    if(at>latestAt){ latestAt=at; latest=t.pending===0?t.total:null; }
+  }
+  return {papers:papers.length,runs:runs.length,latest,best};
+}
+</script>

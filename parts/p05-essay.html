@@ -1,0 +1,537 @@
+<script>
+/* ================================================================
+ * 模块三：主观题练习（申论题目库管理 · 一题多练）
+ * 布局：题目/作答/参考范文在左主区（通栏），题目管理与版本评分在右栏（可隐藏）
+ * ================================================================ */
+let CUR_ESSAY = null;   /* 当前题目 id */
+let ESSAY_TIMER = null;
+/* 资料面板拖拽调高（全局一次监听；Pointer Events 触屏可用，配 .resizer 的 touch-action:none） */
+let MAT_DRAG = null;
+document.addEventListener('pointermove',e=>{
+  if(!MAT_DRAG||!MAT_DRAG.el) return;
+  const h=Math.max(100,Math.min(innerHeight*0.7,MAT_DRAG.h+(e.clientY-MAT_DRAG.y)));
+  MAT_DRAG.el.style.height=h+'px';
+});
+document.addEventListener('pointerup',()=>{
+  if(!MAT_DRAG) return;
+  if(MAT_DRAG.el){ SETTINGS.display={...(SETTINGS.display||{}),matH:parseInt(MAT_DRAG.el.style.height)||220}; saveSettings(); }
+  MAT_DRAG=null; document.body.style.userSelect='';
+});
+document.addEventListener('pointercancel',()=>{
+  if(!MAT_DRAG) return;
+  MAT_DRAG=null; document.body.style.userSelect='';
+});
+
+function essayQs(){ return getQs('essayQs'); }
+function saveEssayQs(qs){ saveQs('essayQs',qs); }
+function curEssay(){
+  const qs=essayQs(); if(!qs.length) return null;
+  const q=qs.find(x=>x.id===CUR_ESSAY)||qs[0];
+  CUR_ESSAY=q.id; return q;
+}
+function pickEssay(id){ CUR_ESSAY=id; DB.write('curEssay',id); }
+/* 活动作答指针：默认最新一次，可切回任意历史作答继续编辑/评分 */
+function attIdx(q){ const i=q.attempts.findIndex(x=>x.id===q.act); return i>=0?i:q.attempts.length-1; }
+function curAttempt(q){ return q.attempts[attIdx(q)]||null; }
+function setActive(q,i){ q.act=q.attempts[i].id; }
+function ensureAttempt(q){
+  if(!q.attempts.length){ q.attempts.push({id:uid(),at:Date.now(),draft:'',versions:[],final:null,timerEnd:null,timerLeft:null}); }
+  if(!q.act) q.act=q.attempts[q.attempts.length-1].id;
+  return curAttempt(q);
+}
+function bestScore(a){ return a&&a.versions&&a.versions.length?Math.max(...a.versions.map(v=>v.total)):null; }
+function qBest(q){ return Math.max(...q.attempts.map(a=>bestScore(a)||0),null) || null; }
+
+function renderEssay(){
+  const v=$('#view-essay');
+  const q=curEssay();
+  const qs=essayQs();
+  const on=railOn('essay');
+  v.innerHTML=`
+  <div class="modbar">
+    <h3>${ic('pen-tool')} 主观题练习</h3>
+    <span class="tag gold">题目库 ${qs.length} 题</span>
+    <button class="btn sm" style="margin-left:auto" data-railtoggle="essay">${on?ic('panel-right-close')+' 隐藏右栏':ic('panel-right-open')+' 展开右栏'}</button>
+  </div>
+  <div class="duo ${on?'':'rail-off'}">
+    <div class="duo-main">
+      ${q?essayQCard(q)+essayWriteCard(q)+essayRefCard(q):essayEmptyCard()}
+    </div>
+    <aside class="duo-rail">
+      ${essayManageCard(q)}
+      ${q?essayVerCard(q):''}
+    </aside>
+    <div class="rgrip" data-colgrip="rail" title="拖动调节右栏宽度"></div>
+  </div>`;
+  bindRailToggle();
+  bindEssay(q);
+}
+function bindRailToggle(){
+  $$('[data-railtoggle]').forEach(b=>b.onclick=()=>{
+    const m=b.dataset.railtoggle;               /* m ∈ essay / iv / sp */
+    toggleRail(m);
+    const fn={essay:renderEssay}[m];
+    if(fn) fn(); else location.reload();
+  });
+}
+
+/* ---------------- 左主区卡片 ---------------- */
+function essayEmptyCard(){
+  return `<div class="card">
+    <div class="empty"><div class="em">${ic('file-text')}</div>
+      <b style="font-size:16px">题库还没有申论题</b><br>
+      <span class="small">在右侧「题目管理」中用 AI 出题或手动录入，即可开始练习；一道题可以反复打磨多次。</span></div>
+  </div>`;
+}
+function essayQCard(q){
+  const hidden=qHidden('essay');
+  const matCard = essayMatCard(q);
+  if(hidden)
+    return `<div class="card pinbar" id="eQBar" style="padding:8px 14px;display:flex;align-items:center;gap:10px">
+        <span class="muted small">题目已隐藏</span>
+        <button class="btn sm" id="eQShow">${ic('chevron-down')} 展开题目</button></div>
+      ${matCard}`;
+  return `<div class="card pinbar" id="eQCard">
+    <h3>${ic('pin')} 当前题目 <span class="tag gold">${esc(q.week||'')}</span>${q.hotTopic?` <span class="tag blue">${esc(q.hotTopic)}</span>`:''}
+      <button class="btn sm" id="eQHide" style="margin-left:auto">${ic('chevron-up')} 收起题目</button></h3>
+    <div style="font-size:16.5px;font-weight:700;margin:2px 0 8px">${esc(q.title||'')}</div>
+    <div class="analysis" style="margin:0"><b>作答要求：</b>${esc(q.question||'')}${q.focus?'<br><span class="small muted">考察重点：'+esc(q.focus)+'</span>':''}</div>
+  </div>
+  ${matCard}`;
+}
+/* 给定资料：高度可拖拽调节 + 吸顶常驻 + 可折叠，方便边作答边查看 */
+function essayMatCard(q){
+  if(!q.material) return '';
+  const h=(SETTINGS.display||{}).matH||220;
+  const isFold=((SETTINGS.display||{}).matFold===true);
+  return `<div class="card matpanel" id="eMatCard">
+    <h3>${ic('file-text')} 给定资料 <span class="tag">约 ${cnLen(q.material)} 字</span>
+      <button class="btn sm" id="eMatFold" style="margin-left:auto">${ic(isFold?'chevron-down':'chevron-up')} ${isFold?'展开资料':'收起资料'}</button></h3>
+    ${isFold?'':`<div id="eMatBody" style="height:${h}px;overflow-y:auto;white-space:pre-wrap;font-size:14.5px;line-height:1.9;border:1px solid var(--line);border-radius:8px;padding:10px 14px">${esc(q.material)}</div>
+    <div class="resizer" id="eMatResize" title="拖动调整资料面板高度">${ic('grip-vertical')} 拖动调整高度</div>`}
+  </div>`;
+}
+/* 资料面板吸顶位置（跟随题目卡高度） */
+function layoutMatPanel(){
+  const mat=$('#eMatCard'); if(!mat) return;
+  const q=$('#eQCard')||$('#eQBar');
+  mat.style.top=(q?Math.round(q.getBoundingClientRect().height)+20:12)+'px';
+}
+if(typeof EC_STICKY_RE!=='undefined') EC_STICKY_RE.push(layoutMatPanel);   /* 旋转/缩放后 top 失效，统一重算 */
+function switchEssayAttempt(i){
+  const qs=essayQs(), qq=qs.find(x=>x.id===CUR_ESSAY); if(!qq||!qq.attempts.length) return;
+  i=Math.max(0,Math.min(qq.attempts.length-1,i));
+  setActive(qq,i); saveEssayQs(qs); renderEssay();
+}
+function essayWriteCard(q){
+  const a=ensureAttempt(q);
+  const cnD=cnLen(a.draft);
+  const ai=attIdx(q);
+  const isHist=ai!==q.attempts.length-1;
+  return `<div class="card">
+    <h3>${ic('pen-line')} 作答
+      <span style="display:inline-flex;align-items:center;gap:3px;margin-left:6px">
+        <button class="btn sm" id="ePrevAtt" ${ai===0?'disabled':''} title="上一次作答">${ic('chevron-left')}</button>
+        <select id="eAttSel" style="width:auto;padding:3px 6px;font-size:12.5px">
+          ${q.attempts.map((x,i)=>{const bs=bestScore(x);
+            return `<option value="${i}" ${i===ai?'selected':''}>${esc(x.name||('第'+(i+1)+'次'))}${bs?' · '+bs+'分':''}</option>`;}).join('')}
+        </select>
+        <button class="btn sm" id="eNextAtt" ${ai===q.attempts.length-1?'disabled':''} title="下一次作答">${ic('chevron-right')}</button>
+        <span class="small muted">/ 共 ${q.attempts.length} 次</span>
+      </span>
+      ${isHist?'<span class="tag gold">历史</span>':''}
+      ${a.final?'<span class="tag green">已定稿 '+ic('check')+'</span>':''}
+      <span class="small muted" style="font-weight:400;margin-left:auto">草稿自动保存 · ${cnD} 汉字</span></h3>
+    <div class="row" style="margin-bottom:8px">
+      <div class="grow"><span class="tag ${cnD>=1000?'green':cnD>=500?'gold':'red'}" id="eWc">${cnD} 汉字</span>
+        <span class="tag" id="eTimerTag" style="margin-left:6px">${ic('timer')} 未开始计时</span></div>
+      <button class="btn sm" id="tStart">计时(150min)</button>
+      <button class="btn sm" id="tPause">暂停</button>
+      <button class="btn sm" id="tReset">重置</button>
+    </div>
+    <textarea class="essay" id="eDraft" placeholder="在此撰写申论文章…（标题、分论点、开头结尾均在此作答）">${esc(a.draft||'')}</textarea>
+    <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
+      <button class="btn primary lg" id="eScore">${ic('gauge')} 提交 AI 阅卷评分</button>
+      <button class="btn" id="eNewAttempt">${ic('rotate-ccw')} 重新作答（保留历史）</button>
+      ${a.final?'':'<button class="btn accent" id="eFinal">'+ic('check')+' 定稿归档</button>'}
+    </div>
+  </div>`;
+}
+function essayRefCard(q){
+  const a=curAttempt(q);
+  const unlocked=q.unlockedRef||(a&&a.versions&&a.versions.length>0);
+  if(!q.ref||!q.ref.text)
+    return `<div class="card"><h3>${ic('book-open')} 参考范文 <span class="tag">未生成</span></h3>
+      <div class="lockbox">本套题暂无参考范文 <button class="btn sm" id="refGen" style="margin-left:8px">生成参考范文</button></div></div>`;
+  if(!unlocked)
+    return `<div class="card"><h3>${ic('book-open')} 参考范文 <span class="tag green">已就绪</span></h3>
+      <div class="lockbox">${ic('lock')} 提交作答评分后自动解锁，避免先入为主。<br>
+        <button class="btn sm accent" id="refUnlock" style="margin-top:8px">我已完成作答，现在查看</button></div></div>`;
+  const r=q.ref;
+  return `<div class="card"><h3>${ic('book-open')} 参考范文 <span class="tag green">约 ${cnLen(r.text)} 汉字</span></h3>
+    <details class="fold"><summary>点击展开参考范文与结构拆解</summary><div class="bd">
+      <div style="white-space:pre-wrap;line-height:2;font-size:15px">${esc(r.text)}</div>
+      ${(r.structure&&r.structure.length)?`<hr class="sep"><b class="small">结构拆解：</b><ul class="small">${r.structure.map(s=>`<li><b>${esc(s.part)}</b> — ${esc(s.note||'')}</li>`).join('')}</ul>`:''}
+      ${(r.highlights&&r.highlights.length)?`<div class="small"><b>亮点：</b>${r.highlights.map(h=>`<span class="tag gold" style="margin:2px">${esc(h)}</span>`).join(' ')}</div>`:''}
+    </div></details></div>`;
+}
+
+/* ---------------- 右栏卡片 ---------------- */
+function essayManageCard(cur){
+  const qs=essayQs();
+  return `<div class="card">
+    <h3>${ic('clipboard-list')} 题目管理 <span class="tag">${qs.length} 题</span></h3>
+    <select id="eQsel">${qs.map(x=>`<option value="${esc(x.id)}" ${x.id===(cur&&cur.id)?'selected':''}>${esc((x.title||'未命名').slice(0,22))}（${esc(x.week||'')}）</option>`).join('')||'<option value="">暂无题目</option>'}</select>
+    <div class="row" style="margin-top:8px">
+      <button class="btn sm primary" id="eGen">${ic('sparkles')} AI出题</button>
+      <button class="btn sm" id="eManual">${ic('pencil')} 手动录入</button>
+      <button class="btn sm" id="eImp">${ic('upload')} 导入</button>
+      ${cur?'<button class="btn sm danger" id="eDel">删除当前</button>':''}
+    </div>
+    <div id="eGenBox" style="margin-top:8px"></div>
+    <div id="eManualBox" style="margin-top:8px"></div>
+    <div id="eImpBox" style="display:none"></div>
+    ${qs.length?`<div style="margin-top:10px;max-height:300px;overflow-y:auto">
+      ${qs.map(x=>{const bs=qBest(x);
+        return `<div class="small" data-pickq="${esc(x.id)}" style="display:flex;gap:6px;align-items:center;padding:6px 6px;border-radius:8px;cursor:pointer;${x.id===(cur&&cur.id)?'background:var(--primary-weak)':''}">
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.title||'未命名')}</span>
+          <span class="tag">${esc(x.week||'')}</span>
+          ${bs?`<b class="green small">${bs}</b>`:'<span class="muted small">未练</span>'}
+        </div>`;}).join('')}
+    </div>`:''}
+  </div>`;
+}
+const ESSAY_DIMS=[['立意',30],['结构',20],['论证',25],['语言',15],['政策规范',10]];
+function essayVerCard(q){
+  const ai=attIdx(q);
+  const a=q.attempts[ai];
+  const versions=a.versions||[];
+  const latest=versions[versions.length-1];
+  return `<div class="card">
+    <h3>${ic('trophy')} 版本与评分 <span class="tag">${versions.length} 版</span></h3>
+    ${versions.length?'':'<div class="empty small">该次作答还没有评分。写完初稿后提交 AI 阅卷，再按意见打磨。</div>'}
+    ${versions.map((ver,i)=>essayVerHtml(ver,i)).reverse().join('')}
+    ${latest?`<div class="small muted">本次最新 <b class="${latest.total>=75?'green':latest.total>=60?'gold':'red'}">${esc(latest.total)}</b> 分 · 曲线：
+      <svg width="100%" height="46" viewBox="0 0 ${Math.max(versions.length*36,72)} 46" preserveAspectRatio="xMinYMid meet">
+        ${versions.map((ver,i)=>{const t=+ver.total||0;const x=i*36+18;const y=42-(t/100)*38;
+          return (i?`<line x1="${x-36}" y1="${42-(+(versions[i-1].total)||0)/100*38}" x2="${x}" y2="${y}" style="stroke:var(--primary)" stroke-width="2"/>`:'')
+            +`<circle cx="${x}" cy="${y}" r="4" style="fill:${t>=75?'var(--ok)':t>=60?'var(--gold2)':'var(--bad)'}"><title>第 ${i+1} 版 · ${esc(ver.total)} 分</title>/>
+             <text x="${x}" y="${y-8}" font-size="10" text-anchor="middle" style="fill:var(--ink2)">${esc(ver.total)}</text>`;}).join('')}
+      </svg></div>`:''}
+    <details class="fold" ${q.attempts.length>1?'open':''}><summary>${ic('folder')} 作答记录（${q.attempts.length} 次）· 点击行切换</summary><div class="bd" style="padding:4px 6px">
+      ${q.attempts.slice().reverse().map((att,ri)=>{
+        const i=q.attempts.length-1-ri;
+        const bs=bestScore(att);
+        return `<div data-eatt="${i}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:7px 6px;border-radius:8px;cursor:pointer;${i===ai?'background:var(--primary-weak)':''}">
+          <b class="small" style="flex:1;min-width:70px">${esc(att.name||('第'+(i+1)+'次'))}</b>
+          <span class="small muted">${fmtT(att.at)}</span>
+          ${bs?`<b class="green small">${bs}分</b>`:'<span class="muted small">未评分</span>'}
+          ${att.final?'<span class="tag gold">定稿</span>':''}
+          ${i===ai?'<span class="tag blue">当前</span>':''}
+          <button class="btn sm" data-erename="${i}" title="重命名这次作答">${ic('pencil')}</button>
+          <button class="btn sm" data-enote="${i}" title="添加备注">${ic('message-square')}</button>
+          <button class="btn sm danger" data-edelatt="${i}" title="删除这次作答">${ic('trash-2')}</button>
+        </div>
+        ${att.note?`<div class="small muted" style="padding:0 10px 6px;margin-top:-2px">${ic('message-square')} ${esc(att.note)}</div>`:''}`;
+      }).join('')}
+      <div class="small muted" style="margin-top:4px">点击行即可切到该次作答（继续编辑 / 再次评分）</div>
+    </div></details>
+  </div>`;
+}
+function essayVerHtml(ver,i,total){
+  const sc=ver.scores||{};
+  return `<details class="fold">
+    <summary>v${i+1} · <b class="${ver.total>=75?'green':ver.total>=60?'gold':'red'}">${esc(ver.total)} 分</b> · ${fmtT(ver.at)}</summary>
+    <div class="bd">
+      ${ESSAY_DIMS.map(([k,full])=>`<div class="scoreline"><span class="nm">${k}</span>
+        <div class="bar"><i class="${(sc[k]||0)/full>=.8?'green':(sc[k]||0)/full>=.6?'gold':'red'}" style="width:${Math.min(100,Math.max(0,(+(sc[k]||0))/full*100))}%"></i></div>
+        <span class="vl">${sc[k]!=null?esc(sc[k]):'-'} / ${full}</span></div>`).join('')}
+      ${ver.overall?`<div class="analysis"><b>总评：</b>${esc(ver.overall)}</div>`:''}
+      ${(ver.paras&&ver.paras.length)?`<div style="margin-top:8px"><b class="small">逐段批注：</b>${ver.paras.map(p=>
+        `<div class="small" style="margin:6px 0;padding:6px 10px;background:var(--soft);border-radius:8px">
+          <span class="muted">「${esc((p.quote||'').slice(0,40))}${(p.quote||'').length>40?'…':''}」</span><br>${esc(p.comment||'')}</div>`).join('')}</div>`:''}
+      ${(ver.sugg&&ver.sugg.length)?`<div style="margin-top:8px"><b class="small">修改建议：</b><ul class="small" style="margin:4px 0">${ver.sugg.map(s=>`<li>${esc(s)}</li>`).join('')}</ul></div>`:''}
+      ${(ver.highlights&&ver.highlights.length)?`<div style="margin-top:8px"><b class="small">亮点：</b><ul class="small" style="margin:4px 0">${ver.highlights.map(s=>`<li>${esc(s)} <button class="btn sm ghost" data-efav="${esc(s)}">收藏</button></li>`).join('')}</ul></div>`:''}
+      <div style="margin-top:10px"><button class="btn sm" data-erestore="${i}">恢复此版本到编辑器</button></div>
+    </div></details>`;
+}
+
+/* ---------------- 绑定与动作 ---------------- */
+function bindEssay(q){
+  const sel=$('#eQsel');
+  if(sel) sel.onchange=e=>{ pickEssay(e.target.value); renderEssay(); };
+  $$('[data-pickq]').forEach(el=>el.onclick=()=>{ pickEssay(el.dataset.pickq); renderEssay(); });
+  const gen=$('#eGen'); if(gen) gen.onclick=essayGenUI;
+  const man=$('#eManual'); if(man) man.onclick=essayManualUI;
+  const imp=$('#eImp'); if(imp) imp.onclick=()=>{
+    const box=$('#eImpBox');
+    if(box.dataset.open){ box.dataset.open=''; box.style.display='none'; box.innerHTML=''; return; }
+    box.dataset.open='1'; box.style.display='block';
+    box.innerHTML=importPanelHtml('eimp','支持 JSON 数组或 {questions:[...]}；字段可参考「设置→外部出题提示词」');
+    bindImportPanel('eimp', IMPORT_TEMPLATES.essay.file, IMPORT_TEMPLATES.essay.obj, essayImporter);
+  };
+  const del=$('#eDel'); if(del) del.onclick=async()=>{
+    const cur=curEssay(); if(!cur) return;
+    if(!await ecConfirm('删除题目「'+(cur.title||'未命名')+'」及其全部作答记录？',{danger:true,okText:'删除'})) return;
+    if(!await snapGuard('删除申论题「'+(cur.title||'').slice(0,12)+'」前')) return;   /* 建不出快照时弹窗让用户决定，点了取消就中止 */
+    saveEssayQs(essayQs().filter(x=>x.id!==cur.id)); CUR_ESSAY=null; renderEssay(); toast('已删除');
+  };
+  if(!q) return;
+  const qh=$('#eQHide'); if(qh) qh.onclick=()=>{ setQHidden('essay',true); renderEssay(); };
+  const qsh=$('#eQShow'); if(qsh) qsh.onclick=()=>{ setQHidden('essay',false); renderEssay(); };
+  /* 在刚从 DB 读出的对象上 ensure 再保存——旧写法 ensure 的是上一个对象、存的是新读的一份，
+   * 首次作答前 attempts 丢不上盘，重命名/备注/删除行会引用到不存在的作答（实测抛错） */
+  { const qs=essayQs(), qq=qs.find(x=>x.id===q.id); if(qq) ensureAttempt(qq); saveEssayQs(qs); }
+  /* 防抖回调可能晚于切题/切作答触发：保存目标在绑定时就定死（本题、本次作答），不能临场再按当前题去找。
+   * 旧写法会把旧输入框的末段输入写进切换后的那道题/那次作答，把人家的草稿整段覆盖掉（实测丢稿） */
+  const ta=$('#eDraft'), taQ=q.id, taA=(curAttempt(q)||{}).id;
+  ta.oninput=debounce(()=>{
+    const qs=essayQs(), qq=qs.find(x=>x.id===taQ); if(!qq) return;
+    const a=qq.attempts.find(x=>x.id===taA); if(!a) return;   /* 这次作答已被删除：草稿随之作废，不重新建 */
+    a.draft=ta.value; saveEssayQs(qs); if(CUR_ESSAY===taQ) updateWc();
+  },600);
+  $('#eScore').onclick=essayScore;
+  $('#eNewAttempt').onclick=async()=>{
+    if(!await ecConfirm('开始新一次作答？当前草稿与评分将归档到历史记录。',{okText:'开始'})) return;
+    const qs=essayQs(), qq=qs.find(x=>x.id===CUR_ESSAY); if(!qq) return;
+    qq.attempts.push({id:uid(),at:Date.now(),draft:'',versions:[],final:null,timerEnd:null,timerLeft:null});
+    qq.act=qq.attempts[qq.attempts.length-1].id;
+    saveEssayQs(qs); renderEssay();
+  };
+  /* 作答切换器 + 历史行点击 */
+  const asel=$('#eAttSel'); if(asel) asel.onchange=e=>switchEssayAttempt(+e.target.value);
+  const aprev=$('#ePrevAtt'); if(aprev) aprev.onclick=()=>switchEssayAttempt(attIdx(q)-1);
+  const anext=$('#eNextAtt'); if(anext) anext.onclick=()=>switchEssayAttempt(attIdx(q)+1);
+  $$('[data-eatt]').forEach(r=>r.onclick=()=>switchEssayAttempt(+r.dataset.eatt));
+  /* 单次作答管理：重命名 / 备注 / 删除 */
+  /* 改名避开全局 findQ(qid)：本作用域这个取的是 [全部题目, 当前题] 二元组，语义不同纯属同名 */
+  const findCurPair=()=>{ const qs=essayQs(); const qq=qs.find(x=>x.id===CUR_ESSAY); return qq?[qs,qq]:null; };
+  $$('[data-erename]').forEach(b=>b.onclick=async e=>{ e.stopPropagation();
+    const f=findCurPair(); if(!f) return; const a=f[1].attempts[+b.dataset.erename];
+    const v=await ecPrompt('为这次作答起个名字（如：改开头版、换立意版）',a.name||('第'+(+b.dataset.erename+1)+'次')); if(v==null) return;
+    a.name=v.trim(); saveEssayQs(f[0]); renderEssay(); });
+  $$('[data-enote]').forEach(b=>b.onclick=async e=>{ e.stopPropagation();
+    const f=findCurPair(); if(!f) return; const a=f[1].attempts[+b.dataset.enote];
+    const v=await ecPrompt('备注（这次作答的特点/待改进）',a.note||''); if(v==null) return;
+    a.note=v.trim(); saveEssayQs(f[0]); renderEssay(); });
+  $$('[data-edelatt]').forEach(b=>b.onclick=async e=>{ e.stopPropagation();
+    const f=findCurPair(); if(!f) return; const i=+b.dataset.edelatt; const qq=f[1];
+    if(qq.attempts.length<=1){ toast('至少保留一次作答',true); return; }
+    if(!await ecConfirm('删除「'+(qq.attempts[i].name||('第'+(i+1)+'次'))+'」？其草稿与评分将一并删除。',{danger:true,okText:'删除'})) return;
+    if(!await snapGuard('删除作答记录前')) return;   /* 建不出快照时弹窗让用户决定，点了取消就中止 */
+    qq.attempts.splice(i,1);
+    if(!qq.attempts.find(x=>x.id===qq.act)) qq.act=qq.attempts[Math.min(i,qq.attempts.length-1)].id;
+    saveEssayQs(f[0]); renderEssay(); toast('已删除该次作答'); });
+  /* 资料面板：折叠 + 拖拽调高 */
+  const mf=$('#eMatFold'); if(mf) mf.onclick=()=>{
+    SETTINGS.display={...(SETTINGS.display||{}),matFold:!(((SETTINGS.display||{}).matFold===true))};
+    saveSettings(); renderEssay(); };
+  const rz=$('#eMatResize'); if(rz) rz.onpointerdown=e=>{
+    MAT_DRAG={el:$('#eMatBody'),y:e.clientY,h:$('#eMatBody').offsetHeight};
+    document.body.style.userSelect='none'; e.preventDefault();
+    try{ rz.setPointerCapture(e.pointerId); }catch(_){}   /* 拖出元素范围也持续收 move */
+  };
+  layoutMatPanel();
+  const ef=$('#eFinal'); if(ef) ef.onclick=essayFinalize;
+  bindEssayTimer();
+  const ru=$('#refUnlock'); if(ru) ru.onclick=async()=>{
+    if(await ecConfirm('建议先独立完成作答再看范文，确定查看？',{okText:'查看'})){
+      const qs=essayQs(), qq=qs.find(x=>x.id===CUR_ESSAY); qq.unlockedRef=true; saveEssayQs(qs); renderEssay(); } };
+  const rg=$('#refGen'); if(rg) rg.onclick=()=>essayGenerate(true);
+  $$('[data-erestore]').forEach(b=>b.onclick=async()=>{
+    if(!await ecConfirm('将该版本内容恢复到编辑器？当前草稿会被覆盖。',{okText:'覆盖恢复'}))return;
+    const qs=essayQs(), qq=qs.find(x=>x.id===CUR_ESSAY);
+    ensureAttempt(qq).draft=curAttempt(qq).versions[+b.dataset.erestore].text;
+    saveEssayQs(qs); renderEssay(); });
+  $$('[data-efav]').forEach(b=>b.onclick=()=>{
+    const cur=curEssay(); addMaterial(b.dataset.efav,'申论·'+(cur&&cur.title||'').slice(0,12),['申论']); toast('已收藏到素材库'); });
+}
+function updateWc(){ const ta=$('#eDraft'); if(!ta)return; const n=cnLen(ta.value);
+  const w=$('#eWc'); if(w){ w.textContent=n+' 汉字'; w.className='tag '+(n>=1000?'green':n>=500?'gold':'red'); } }
+function bindEssayTimer(){
+  clearInterval(ESSAY_TIMER);
+  const tick=()=>{
+    const el=$('#eTimerTag'); if(!el){clearInterval(ESSAY_TIMER);return;}
+    const q=curEssay(); const a=q&&curAttempt(q); if(!a){return;}
+    if(a.timerEnd){
+      const left=a.timerEnd-Date.now();
+      if(left<=0){ el.innerHTML=ic('timer')+' 时间到'; el.className='tag red'; }
+      else{ const m=Math.floor(left/60000), s=Math.floor(left/1000)%60;
+        el.innerHTML=ic('timer')+' 剩余 '+m+':'+String(s).padStart(2,'0'); el.className='tag '+(left<10*60000?'red':left<30*60000?'gold':'blue'); }
+    }else if(a.timerLeft){
+      el.innerHTML=ic('pause')+' 已暂停（剩 '+Math.ceil(a.timerLeft/60000)+' 分钟）'; el.className='tag';
+    }else{ el.innerHTML=ic('timer')+' 未开始计时'; el.className='tag'; }
+  };
+  const ts=$('#tStart'); if(ts) ts.onclick=()=>{ const qs=essayQs(),q=qs.find(x=>x.id===CUR_ESSAY); const a=ensureAttempt(q);
+    a.timerEnd=Date.now()+(a.timerLeft!=null?a.timerLeft:150*60000); a.timerLeft=null; saveEssayQs(qs); tick(); };
+  const tp=$('#tPause'); if(tp) tp.onclick=()=>{ const qs=essayQs(),q=qs.find(x=>x.id===CUR_ESSAY); const a=curAttempt(q); if(!a||!a.timerEnd)return;
+    a.timerLeft=Math.max(0,a.timerEnd-Date.now()); a.timerEnd=null; saveEssayQs(qs); tick(); };
+  const tr=$('#tReset'); if(tr) tr.onclick=()=>{ const qs=essayQs(),q=qs.find(x=>x.id===CUR_ESSAY); const a=curAttempt(q);
+    a.timerEnd=null; a.timerLeft=null; saveEssayQs(qs); tick(); };
+  ESSAY_TIMER=setInterval(tick,1000); tick();
+}
+/* 面板开关：再点收起，AI出题/手动录入互斥 */
+const ESSAY_PANELS=['#eGenBox','#eManualBox'];
+function essayGenUI(){
+  togglePanelBox($('#eGenBox'),ESSAY_PANELS,()=>{
+    $('#eGenBox').innerHTML=`<label class="field"><b>主题方向（可空）</b>
+      <input type="text" id="eHint" placeholder="如：税收营商环境、基层减负…"></label>
+      <button class="btn sm primary" id="eGenGo">生成</button>`;
+    $('#eGenGo').onclick=()=>essayGenerate(false);
+  });
+}
+/* 手动录入面板 */
+function essayManualUI(){
+  togglePanelBox($('#eManualBox'),ESSAY_PANELS,()=>{
+    $('#eManualBox').innerHTML=`<label class="field"><b>题目标题 *</b><input type="text" id="mTitle"></label>
+    <label class="field"><b>作答要求 *</b><textarea id="mQ" style="min-height:52px" placeholder="如：结合给定资料，自拟题目写一篇议论文，1000-1200字"></textarea></label>
+    <label class="field"><b>给定资料（可空）</b><textarea id="mMat" style="min-height:80px"></textarea></label>
+    <label class="field"><b>参考范文（可空，作答后解锁显示）</b><textarea id="mRef" style="min-height:60px"></textarea></label>
+    <button class="btn sm primary" id="mSave">保存题目</button>`;
+  $('#mSave').onclick=()=>{
+    const title=$('#mTitle').value.trim(), question=$('#mQ').value.trim();
+    if(!title||!question){ toast('标题与作答要求必填',true); return; }
+    const qs=essayQs();
+    const q={id:uid(),at:Date.now(),week:isoWeek(new Date()),title,hotTopic:'',material:$('#mMat').value.trim(),
+      question,focus:'',ref:$('#mRef').value.trim()?{text:$('#mRef').value.trim(),structure:[],highlights:[]}:null,
+      unlockedRef:false,attempts:[]};
+    qs.unshift(q); saveEssayQs(qs); pickEssay(q.id); renderEssay(); toast('题目已录入');
+  };
+  });
+}
+/* AI 生成（整题 or 仅范文） */
+async function essayGenerate(onlyRef){
+  if(!requireAI()) return;
+  const cur=curEssay();
+  const outBox=onlyRef?null:$('#eGenBox');
+  if(outBox) outBox.innerHTML='<div class="small muted">'+ic('loader-circle','spin')+' AI 命题中（含范文，约 30-90 秒）…</div>';
+  const rb=onlyRef?$('#refGen'):null, rbHtml=rb?rb.innerHTML:'';   /* 只生成范文时没有加载提示区：按钮自己上忙碌态，防止连点重复请求 */
+  if(rb){ rb.classList.add('busy'); rb.disabled=true; rb.innerHTML=ic('loader-circle','spin')+' 生成中…'; }
+  try{
+    let p;
+    if(onlyRef){
+      p=buildPrompt('essayRef',{title:cur.title||'',question:cur.question||'',material:String(cur.material||'').slice(0,1500)});
+    }else{
+      const hint=($('#eHint')&&$('#eHint').value.trim())||'';
+      p=buildPrompt('essayGen',{hint:hint?'（主题围绕：'+hint+'）':''});
+    }
+    const txt=await aiChat([{role:'system',content:p.system},{role:'user',content:p.user}],{feat:onlyRef?'essayRef':'essayGen',temperature:0.85});
+    const j=extractJSON(txt);
+    const qs=essayQs();
+    if(onlyRef){
+      const q=qs.find(x=>x.id===CUR_ESSAY); if(!q) return;
+      const ref=mapRef(j.ref||j.reference||j);
+      if(!ref.text) throw new Error('范文内容为空，请重试');
+      q.ref=ref; saveEssayQs(qs); toast('参考范文已生成'); renderEssay(); return;
+    }
+    const nq=mapEssayQ(j);
+    nq.id=uid(); nq.at=Date.now(); nq.week=isoWeek(new Date()); nq.unlockedRef=false; nq.attempts=[];
+    qs.unshift(nq); saveEssayQs(qs); pickEssay(nq.id);
+    toast('出题完成：'+(nq.title||'').slice(0,20));
+    renderEssay();
+  }catch(e){ if(outBox) outBox.innerHTML=''; toast('生成失败：'+e.message,true); }
+  finally{ if(rb){ rb.classList.remove('busy'); rb.disabled=false; rb.innerHTML=rbHtml; } }
+}
+/* 外部 JSON 题目导入（申论） */
+function essayImporter(text){
+  const arr=parseImportArray(text);
+  if(!arr.length) throw new Error('JSON 中没有题目（需要数组或 {questions:[...]}）');
+  const qs=essayQs();
+  const seen=new Set(qs.map(q=>dataFp(normalizeTxt(q.title||'')+'|'+normalizeTxt(q.question||''))));  /* 按内容去重 */
+  let n=0,skip=0,dup=0;
+  for(const it of arr){
+    try{
+      const m=mapEssayQ(it);
+      const f=dataFp(normalizeTxt(m.title||'')+'|'+normalizeTxt(m.question||''));
+      if(seen.has(f)){ dup++; continue; }
+      seen.add(f);
+      qs.unshift({id:uid(),at:Date.now(),week:isoWeek(new Date()),...m,unlockedRef:false,attempts:[]});
+      n++;
+    }catch(_){ skip++; }
+  }
+  if(!n) throw new Error('全部 '+(skip+dup)+' 条无效或与题库已有题目重复');
+  saveEssayQs(qs); pickEssay(qs[0].id); renderEssay();
+  return {msg:'已导入 '+n+' 道申论题'+(dup?'，跳过重复 '+dup+' 条':'')+(skip?'，跳过无效 '+skip+' 条':'')};
+}
+
+/* AI 返回容错映射 */
+function mapRef(r){
+  if(typeof r==='string') return {text:r,structure:[],highlights:[]};
+  r=r||{};
+  const S=x=>Array.isArray(x)?x.filter(v=>v&&typeof v==='string'||typeof v==='object').map(v=>typeof v==='string'?v:(v.part?`${v.part}：${v.note||''}`:JSON.stringify(v))).join('\n'):(x||'');
+  return { text:typeof r.text==='string'?r.text:S(r.text||r.正文||r.范文||''),
+    structure:Array.isArray(r.structure)?r.structure:[],
+    highlights:Array.isArray(r.highlights)?r.highlights.filter(x=>typeof x==='string'):[] };
+}
+function mapEssayQ(j){
+  const src=(j.q&&(!j.title))?j.q:j;
+  const S=x=>{
+    if(x==null) return '';
+    if(typeof x==='string') return x.trim();
+    if(Array.isArray(x)) return x.map(String).join('\n').trim();
+    if(typeof x==='object') return JSON.stringify(x,null,1);
+    return String(x).trim();
+  };
+  const q={ title:S(src.title||src.题目||src.题目名称)||('申论大作文·'+todayStr()),
+    hotTopic:S(src.hotTopic||src.热点),
+    material:S(src.material||src.给定资料||src.资料),
+    question:S(src.question||src.作答要求||src.要求||src.问题||src.写作要求),
+    focus:S(src.focus||src.考察重点),
+    ref:mapRef(src.ref||src.参考范文||src.reference) };
+  if(!q.question && q.material) q.question='请结合给定资料，自拟题目，联系实际，写一篇议论文（1000-1200字）';
+  if(!q.material && !q.question)
+    throw new Error('AI 返回的题目不完整（材料与作答要求均为空），已丢弃。请重试，或到「设置→AI提示词」调整');
+  return q;
+}
+async function essayScore(){
+  if(!requireAI()) return;
+  const qs=essayQs(), q=qs.find(x=>x.id===CUR_ESSAY); if(!q)return;
+  const a=ensureAttempt(q);
+  const text=$('#eDraft').value.trim();
+  if(cnLen(text)<200){ toast('文章太短（不足200汉字），写完再提交评分吧',true); return; }
+  a.draft=text; saveEssayQs(qs);
+  const qid=q.id, aid=a.id;   /* await 期间用户可能继续写、切题或新开作答：回调按 id 重新定位并重读题库 */
+  const btn=$('#eScore'); btn.classList.add('busy'); btn.innerHTML=ic('loader-circle','spin')+' 阅卷中…';
+  try{
+    const p=buildPrompt('essayScore',{title:q.title||'',question:q.question||'',
+      material:String(q.material||'').slice(0,1200),essay:text});
+    const txt=await aiChat([{role:'system',content:p.system},{role:'user',content:p.user}],{feat:'essayScore',temperature:0.35});
+    const j=extractJSON(txt);
+    const sc=j.scores||{};
+    const total=j.total!=null?j.total:(+sc['立意']||0)+(+sc['结构']||0)+(+sc['论证']||0)+(+sc['语言']||0)+(+sc['政策规范']||0);
+    const hit=relocateAttempt(essayQs,qid,aid); if(!hit){ toast('这次作答已被删除，评分结果未保存',true); return; }
+    hit.a.versions=hit.a.versions||[];
+    hit.a.versions.push({at:Date.now(),text,total,scores:sc,overall:j.overall||'',
+      paras:Array.isArray(j.paras)?j.paras:[],sugg:Array.isArray(j.suggestions)?j.suggestions:[],highlights:Array.isArray(j.highlights)?j.highlights:[]});
+    saveEssayQs(hit.qs); if(CUR_ESSAY===qid) renderEssay(); toast('评分完成：'+total+' 分');
+  }catch(e){ toast('评分失败：'+e.message,true); }
+  finally{ const b=$('#eScore'); if(b){b.classList.remove('busy'); b.innerHTML=ic('gauge')+' 提交 AI 阅卷评分';} }
+}
+async function essayFinalize(){
+  const qs=essayQs(), q=qs.find(x=>x.id===CUR_ESSAY); if(!q)return;
+  const a=curAttempt(q);
+  const text=$('#eDraft').value.trim();
+  if(cnLen(text)<400){ toast('成稿至少 400 汉字，请继续打磨',true); return; }
+  if(!await ecConfirm('确定将当前编辑器内容定稿归档？重新定稿会覆盖本次作答的定稿。',{okText:'定稿'})) return;
+  a.draft=text; a.final={at:Date.now(),text,total:bestScore(a)};
+  saveEssayQs(qs); toast('已归档为成稿'); renderEssay();
+}
+
+/* 申论统计辅助（供数据统计页使用） */
+function essayStats(){
+  const qs=essayQs();
+  let latest=null, latestAt=0, weekN=0, finals=0;
+  const ws=new Date(); ws.setHours(0,0,0,0); ws.setDate(ws.getDate()-((ws.getDay()||7)-1));
+  for(const q of qs){ if(q.final||q.attempts.some(a=>a.final)) finals++;
+    for(const a of q.attempts){ if(a.at>=ws.getTime()) weekN++;
+      const vs=a.versions||[]; if(vs.length){ const t=vs[vs.length-1];
+        /* 最新得分按最近一次评分的时间算（评分可能比开答晚很久），不是作答开始时间 */
+        if((t.at||a.at)>latestAt||!latest){ latest={total:t.total,title:q.title}; latestAt=t.at||a.at; } } } }
+  return {count:qs.length, weekN, latest, finals};
+}
+function requireAI(){
+  const c=activeConfig();
+  if(c&&c.apiKey) return true;
+  toast('请先到「设置」配置并启用 AI 接口',true); switchView('settings'); return false;
+}
+</script>

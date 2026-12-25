@@ -1,0 +1,431 @@
+<script>
+/* ================================================================
+ * AI 客户端（OpenAI 兼容 /chat/completions，流式 SSE）
+ * ================================================================ */
+function aiEndpoint(cfg){ return String(cfg.baseUrl||'').replace(/\/+$/,'')+'/chat/completions'; }
+
+async function aiChat(messages, opt){
+  opt = opt || {};
+  const cfg = activeConfig();
+  if(!cfg) throw new Error('尚未选择 AI 配置，请到「设置」添加并启用');
+  if(!cfg.apiKey) throw new Error('当前 AI 配置「'+cfg.name+'」缺少 API Key，请到「设置」填写');
+  const mkBody = so => JSON.stringify({ model: cfg.model || 'deepseek-chat', messages, stream:true,
+    temperature: opt.temperature!=null?opt.temperature:0.7,
+    max_tokens: opt.maxTokens || 8192, ...(so?{stream_options:{include_usage:true}}:{}) });
+  const ctrl = new AbortController();
+  const timer = setTimeout(()=>ctrl.abort('timeout'), opt.timeoutMs||240000);
+  let res;
+  try{
+    res = await fetch(aiEndpoint(cfg), {
+      method:'POST', signal:ctrl.signal,
+      headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+cfg.apiKey },
+      body: mkBody(true) });
+    if(!res.ok && res.status===400){   /* 个别服务商不认 stream_options，去掉后重试一次 */
+      res = await fetch(aiEndpoint(cfg), {
+        method:'POST', signal:ctrl.signal,
+        headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+cfg.apiKey },
+        body: mkBody(false) });
+    }
+  }catch(e){
+    clearTimeout(timer);
+    if(e==='timeout'||e.name==='AbortError') throw new Error('请求超时，请稍后重试或更换模型');
+    throw new Error('网络请求失败：'+(navigator.onLine?'可能是接口地址有误、服务不可达，或该接口不允许浏览器跨域(CORS)调用':'当前离线'));
+  }
+  if(!res.ok){
+    clearTimeout(timer);
+    let detail=''; try{ detail=(await res.text()).slice(0,300); }catch(_){}
+    if(res.status===402) throw new Error('余额不足(402)：请到服务商平台充值，或到「设置」更换 AI 配置');
+    if(res.status===401) throw new Error('鉴权失败(401)：API Key 不正确或已过期');
+    if(res.status===404) throw new Error('接口路径错误(404)：请检查 Base URL（一般以 /v1 或 /api/paas/v4 结尾）');
+    if(res.status===429) throw new Error('请求过于频繁或额度不足(429)');
+    throw new Error('接口返回错误 HTTP '+res.status+' '+detail);
+  }
+  /* 解析 SSE 流：累计增量，并捕获流末尾的 usage 块（stream_options 回传） */
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf='', full='', finish='', usage=null;
+  try{
+    while(true){
+      const {done,value} = await reader.read();
+      if(done) break;
+      buf += dec.decode(value,{stream:true});
+      const lines = buf.split('\n'); buf = lines.pop();
+      for(const ln of lines){
+        const line = ln.trim();
+        if(!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if(payload==='[DONE]') continue;
+        try{
+          const j = JSON.parse(payload);
+          if(j.usage) usage = j.usage;
+          const ch = j.choices && j.choices[0];
+          const delta = ch && ch.delta && ch.delta.content;
+          if(delta){ full += delta; if(opt.onDelta) opt.onDelta(delta, full); }
+          if(ch && ch.finish_reason) finish = ch.finish_reason;
+        }catch(_){ /* 忽略无法解析的行 */ }
+      }
+    }
+  }catch(e){
+    /* 流读到一半断掉：超时中止时浏览器抛的是英文原生报错（BodyStreamBuffer was aborted），不接住就原样弹给用户 */
+    clearTimeout(timer);
+    if(ctrl.signal.aborted) throw new Error('请求超时，请稍后重试或更换模型');
+    throw new Error('网络连接中断，回复不完整，请重试'+(full?'（已收到 '+full.length+' 字）':''));
+  }
+  clearTimeout(timer);
+  /* 用量统计：请求已发出即计（截断/空回复同样已消耗）；服务商未回 usage 的按字符数估算 */
+  try{
+    const est = !usage;
+    const tin  = usage ? +(usage.prompt_tokens||0)     : Math.round(messages.reduce((n,m)=>n+String(m.content||'').length,0)*0.6);
+    const tout = usage ? +(usage.completion_tokens||0) : Math.round(full.length*0.6);
+    aiUseRec(opt.feat, tin, tout, est);
+  }catch(_){ /* 统计失败不影响主流程 */ }
+  if(finish==='length')
+    throw new Error('回复被模型输出上限截断（max_tokens），长文生成失败。请重试，或到「设置」换用输出上限更大的模型');
+  if(!full.trim()) throw new Error('AI 未返回内容（若模型为思考型，可能思考过程耗尽了输出额度），请重试或更换模型');
+  return full;
+}
+
+/* 从 AI 回复中稳健提取 JSON（兼容代码围栏、前后杂文） */
+function extractJSON(text){
+  let t = String(text||'').trim();
+  const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if(fence) t = fence[1].trim();
+  try{ return JSON.parse(t); }catch(_){}
+  const s = t.indexOf('{'), e = t.lastIndexOf('}');
+  if(s>=0 && e>s){
+    const cut = t.slice(s,e+1);
+    try{ return JSON.parse(cut); }catch(_){}
+    try{ return JSON.parse(cut.replace(/,\s*([}\]])/g,'$1')); }catch(_){}
+  }
+  throw new Error('AI 返回的内容无法解析为 JSON（可能被截断），请重试。返回片段：'+t.slice(0,160));
+}
+
+async function aiTestConnection(cfg){
+  const t0=Date.now();
+  const ctrl=new AbortController(); const tm=setTimeout(()=>ctrl.abort(),30000);
+  let res;
+  try{
+    res = await fetch(aiEndpoint(cfg),{ method:'POST', signal:ctrl.signal,
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+cfg.apiKey},
+      body: JSON.stringify({ model: cfg.model||'deepseek-chat', stream:false, max_tokens:16,
+        messages:[{role:'user',content:'请只回复四个字：连接成功'}] }) });
+  }catch(e){ clearTimeout(tm); throw new Error('连接失败：网络不通或该接口不允许浏览器跨域(CORS)调用'); }
+  clearTimeout(tm);
+  if(!res.ok){ let d=''; try{ d=(await res.text()).slice(0,200); }catch(_){}
+    throw new Error('HTTP '+res.status+(res.status===401?'（Key 不正确）':'')+' '+d); }
+  const j = await res.json();
+  const msg = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content || '';
+  try{ const u=j.usage;
+    aiUseRec('test', u?+(u.prompt_tokens||0):20, u?+(u.completion_tokens||0):8, !u);
+  }catch(_){}
+  return { ms: Date.now()-t0, msg: msg.trim() };
+}
+
+/* ================================================================
+ * 零依赖 XLSX 解析（ZIP + 原生 DecompressionStream + DOMParser）
+ * ================================================================ */
+async function inflateRaw(u8){
+  if(typeof DecompressionStream==='undefined')
+    throw new Error('当前浏览器不支持 DecompressionStream，请使用较新的 Chrome / Edge / Safari 16.4+');
+  const stream = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function unzipXLSX(buf, want){
+  const dv=new DataView(buf), u8=new Uint8Array(buf);
+  let eocd=-1;
+  for(let i=u8.length-22;i>=Math.max(0,u8.length-22-65558);i--)
+    if(dv.getUint32(i,true)===0x06054b50){ eocd=i; break; }
+  if(eocd<0) throw new Error('不是有效的 xlsx(zip) 文件');
+  const count=dv.getUint16(eocd+10,true);
+  let off=dv.getUint32(eocd+16,true);
+  const entries={};
+  for(let i=0;i<count;i++){
+    if(dv.getUint32(off,true)!==0x02014b50) break;
+    const method=dv.getUint16(off+10,true), csize=dv.getUint32(off+20,true),
+          nameLen=dv.getUint16(off+28,true), extraLen=dv.getUint16(off+30,true),
+          cmtLen=dv.getUint16(off+32,true), localOff=dv.getUint32(off+42,true);
+    const name=new TextDecoder().decode(u8.slice(off+46,off+46+nameLen));
+    entries[name]={method,csize,localOff};
+    off += 46+nameLen+extraLen+cmtLen;
+  }
+  const out={};
+  for(const [name,info] of Object.entries(entries)){
+    if(want && !want(name)) continue;
+    const lo=info.localOff;
+    if(dv.getUint32(lo,true)!==0x04034b50) continue;
+    const lnLen=dv.getUint16(lo+26,true), exLen=dv.getUint16(lo+28,true);
+    const start=lo+30+lnLen+exLen;
+    const comp=u8.slice(start,start+info.csize);
+    out[name] = info.method===0 ? comp : await inflateRaw(comp);
+  }
+  return out;
+}
+function xmlText(u8){ return new TextDecoder('utf-8').decode(u8); }
+function xmlDoc(u8){ return new DOMParser().parseFromString(xmlText(u8),'text/xml'); }
+
+const TYPE_MAP = { '单选题':'single','单选':'single','多选题':'multi','多选':'multi','判断题':'judge','判断':'judge' };
+/* 清洗 Excel 单元格文本：去换行、去中文之间多余空格（Excel 自动换行导致）、压缩连续空格 */
+function normalizeTxt(s){
+  let t=String(s==null?'':s).replace(/\u00a0/g,' ').replace(/[\r\n\t]+/g,' ').replace(/\u3000/g,' ');
+  const CJK='\\u4e00-\\u9fa5\\u3001-\\u303f\\uff01-\\uff5e\\u2018-\\u201d\\u2014\\u2026';
+  const re=new RegExp('(['+CJK+'])[ ]+(?=['+CJK+'])','g');
+  for(let i=0;i<3;i++) t=t.replace(re,'$1');      /* 迭代去除中文间空格（含"中文 中文 中文"链式） */
+  t=t.replace(/([（(])[ ]+/g,'$1').replace(/[ ]+([)），。；：、！？])/g,'$1');
+  t=t.replace(/ {2,}/g,' ').trim();
+  return t;
+}
+const HEADER_ALIAS = {
+  '序号':'no','编号':'no','题号':'no',
+  '题型':'type','类型':'type',
+  '题干':'stem','题目':'stem','题目内容':'stem','题面':'stem',
+  '选项a':'optA','a':'optA','选项a（内容）':'optA','a选项':'optA',
+  '选项b':'optB','b':'optB','b选项':'optB',
+  '选项c':'optC','c':'optC','c选项':'optC',
+  '选项d':'optD','d':'optD','d选项':'optD',
+  '选项e':'optE','e':'optE','e选项':'optE',
+  '选项f':'optF','f':'optF','f选项':'optF',
+  '选项f':'optF','f':'optF','f选项':'optF',
+  '正确答案':'ans','答案':'ans','参考答案':'ans',
+  '解析':'analysis','答案解析':'analysis','试题解析':'analysis','解答':'analysis',
+  '所属题库':'bank','题库':'bank','科目':'bank','所属科目':'bank','分类':'bank','章节':'bank',
+  '所属条线':'line','条线':'line','类别':'line',
+  '难度':'diff','难易程度':'diff','难度等级':'diff','难度级别':'diff','难度系数':'diff','试题难度':'diff'
+};
+function normHeader(h){ return String(h||'').replace(/[\s　]/g,'').replace(/[（(].*?[)）]/g,'').toLowerCase(); }
+function normAnswer(type, raw){
+  const s=String(raw==null?'':raw).trim();
+  if(type==='judge'){
+    if(/^(正确|对|√|T|TRUE|是)$/i.test(s)) return '正确';
+    if(/^(错误|错|×|F|FALSE|否)$/i.test(s)) return '错误';
+    return null;
+  }
+  const tokens=s.split(/[\s,，、;；\n]+/).filter(x=>/[A-Fa-f]/.test(x));
+  /* 顿号/逗号分隔的单字母串（如「A、C」）是合法的多选答案写法；混着长串（如「A BC」）仍视为损坏 */
+  if(tokens.length>1&&tokens.every(t=>/^[A-Fa-f]$/.test(t))){
+    const j=[...new Set(tokens.map(t=>t.toUpperCase()))].sort().join('');
+    if(type==='single'&&j.length!==1) return null;   /* 单选只认一个字母 */
+    return j;
+  }
+  if(tokens.length>1) return null;                 /* 疑似损坏（多个答案串） */
+  const letters=(s.toUpperCase().match(/[A-F]/g)||[]);
+  const uniq=[...new Set(letters)].sort().join('');
+  if(!uniq) return null;
+  if(type==='single' && uniq.length!==1) return null;
+  return uniq;
+}
+/* 难度归一：1=简单 2=中等 3=困难；识别 文字 / ★星级 / 数字（1-5级、6-10分、0-1难度系数P值越大越容易），识别不了返回 0=未设置 */
+function normDiff(raw){
+  const s=String(raw==null?'':raw).trim();
+  if(!s) return 0;
+  if(/不难|不算难/.test(s)) return 1;   /* 「不难」按较易处理，别被下面的「难」字拦去归成困难 */
+  if(/简单|容易|较易|基础|入门/.test(s)) return 1;
+  if(/中等|适中|一般|普通|^中$/.test(s)) return 2;
+  if(/困难|较难|偏难|很难|难/.test(s)) return 3;
+  const stars=(s.match(/★/g)||[]).length;
+  if(stars) return stars<=2?1:stars===3?2:3;
+  const n=parseFloat(s);
+  if(!isNaN(n)&&n>0){
+    if(n<1) return n>=0.7?1:n>=0.4?2:3;
+    if(n<=2) return 1; if(n<=3) return 2; return 3;
+  }
+  return 0;
+}
+
+/* 解析 xlsx → [{sheetName, rows:[{rn,cells:{A:'..'}}], imageRows:Set }] */
+async function parseXLSX(arrayBuffer){
+  const files = await unzipXLSX(arrayBuffer, n =>
+    n==='xl/workbook.xml' || n==='xl/sharedStrings.xml' ||
+    /^xl\/worksheets\/sheet\d+\.xml$/.test(n) ||
+    /^xl\/worksheets\/_rels\/.*\.rels$/.test(n) || /^xl\/drawings\/.*\.xml$/.test(n) ||
+    n==='[Content_Types].xml');
+  const dec=new TextDecoder();
+  /* 共享字符串 */
+  let SHARED=[];
+  if(files['xl/sharedStrings.xml']){
+    const sd=xmlDoc(files['xl/sharedStrings.xml']);
+    for(const si of sd.getElementsByTagName('si'))
+      SHARED.push(Array.from(si.getElementsByTagName('t')).map(t=>t.textContent).join(''));
+  }
+  /* workbook → sheet 顺序与路径（经 rels 映射） */
+  const rels={};
+  for(const [name,u8] of Object.entries(files)){
+    if(!/^xl\/worksheets\/_rels\//.test(name)) continue;
+    const rd=xmlDoc(u8);
+    for(const r of rd.getElementsByTagName('Relationship')){
+      let t=r.getAttribute('Target')||'';
+      t=t.replace(/^\//,'');
+      if(!t.startsWith('xl/')) t='xl/'+t.replace(/^\.\.\//,'');
+      rels[name.replace('/_rels/','/').replace('.rels','')+'#'+r.getAttribute('Id')] = t;
+    }
+  }
+  const wb=xmlDoc(files['xl/workbook.xml']);
+  const sheets=[];
+  for(const sh of wb.getElementsByTagName('sheet')){
+    const rid = sh.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id')
+             || sh.getAttribute('r:id') || '';
+    let path = rels['xl/workbook.xml'+'#'+rid] || '';
+    if(!path){ /* 兜底：按顺序对应 sheetN.xml */
+      const idx = sheets.length+1; path='xl/worksheets/sheet'+idx+'.xml';
+    }
+    if(files[path]) sheets.push({ name: sh.getAttribute('name')||('Sheet'+(sheets.length+1)), path });
+  }
+  if(!sheets.length) throw new Error('xlsx 中未找到工作表');
+  /* 各 sheet 解析 */
+  const result=[];
+  for(const sh of sheets){
+    const doc = xmlDoc(files[sh.path]);
+    /* 图片锚定行（drawing rels → drawing xml → xdr:row） */
+    const imageRows=new Set();
+    const drawingIds = Array.from(doc.getElementsByTagName('drawing')).map(d =>
+      d.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id') || d.getAttribute('r:id') || '');
+    for(const rid of drawingIds){
+      const dpath = rels[sh.path+'#'+rid];
+      if(!dpath || !files[dpath]) continue;
+      const dtxt = xmlText(files[dpath]);
+      for(const m of dtxt.matchAll(/<xdr:from>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>/g))
+        imageRows.add(+m[1]+1);
+    }
+    /* 单元格 */
+    const rows=[];
+    for(const r of doc.getElementsByTagName('row')){
+      const rn=+(r.getAttribute('r')||0);
+      const cells={}; let has=false;
+      for(const c of r.getElementsByTagName('c')){
+        const ref=c.getAttribute('r')||'';
+        const col=ref.replace(/\d+/g,'');
+        if(!col) continue;
+        const t=c.getAttribute('t'); let v='';
+        if(t==='s'){ const vn=c.getElementsByTagName('v')[0]; v = vn?String(SHARED[+vn.textContent]||''):''; }
+        else if(t==='inlineStr'){ v=Array.from(c.getElementsByTagName('t')).map(x=>x.textContent).join(''); }
+        else { const vn=c.getElementsByTagName('v')[0]; v=vn?vn.textContent:''; }
+        if(v!==''){ cells[col]=v; has=true; }
+      }
+      if(has) rows.push({rn,cells});
+    }
+    result.push({sheetName:sh.name, rows, imageRows});
+  }
+  return result;
+}
+
+/* 行集 → 题库（按表头名映射列；脏行过滤） */
+function rowsToBank(sheet, fileLabel){
+  const rows=sheet.rows;
+  /* 找表头行：已知列名命中最多（≥4，且含题干或题型） */
+  let headIdx=-1, colMap=null, best=0;
+  for(let i=0;i<Math.min(rows.length,15);i++){
+    const map={}; let hits=0, keys=Object.keys(HEADER_ALIAS);
+    for(const [col,val] of Object.entries(rows[i].cells)){
+      const h=normHeader(val);
+      if(HEADER_ALIAS[h]!==undefined && !Object.values(map).includes(HEADER_ALIAS[h])){ map[col]=HEADER_ALIAS[h]; hits++; }
+    }
+    if(hits>best && hits>=4 && (map && Object.values(map).includes('stem'))){ best=hits; headIdx=i; colMap=map; }
+  }
+  if(headIdx<0) throw new Error(fileLabel+'「'+sheet.sheetName+'」未找到表头行（需含 题型/题干/答案 等列名）');
+  const skipped=[], questions=[];
+  let bankNameMode={}, lineMode={};
+  const count=(o,k)=>{ o[k]=(o[k]||0)+1; };
+  for(let i=headIdx+1;i<rows.length;i++){
+    const {rn,cells}=rows[i];
+    const get=f=>{ for(const [col,fl] of Object.entries(colMap)) if(fl===f) return String(cells[col]||'').trim(); return ''; };
+    const bankV=get('bank'), lineV=get('line');
+    if(bankV) count(bankNameMode,bankV);
+    if(lineV) count(lineMode,lineV);
+    const typeRaw=get('type'), type=TYPE_MAP[typeRaw.replace(/\s/g,'')];
+    const stem=get('stem');
+    if(!type){
+      const isHead = /题[干型]/.test(stem)||/题[干型]/.test(typeRaw);
+      skipped.push({rn,reason:isHead?'重复表头行':'题型无效或为空（'+(typeRaw||'空')+'）',ex:stem.slice(0,30)});
+      continue;
+    }
+    if(!stem){ skipped.push({rn,reason:'题干为空',ex:''}); continue; }
+    if(sheet.imageRows.has(rn)){ skipped.push({rn,reason:'含图片，暂不支持导入',ex:stem.slice(0,30)}); continue; }
+    const ans=normAnswer(type,get('ans'));
+    if(!ans){ skipped.push({rn,reason:'答案为空或损坏（'+(get('ans')||'空').slice(0,12)+'）',ex:stem.slice(0,30)}); continue; }
+    let opts=[];
+    if(type!=='judge'){
+      opts=['optA','optB','optC','optD','optE','optF'].map(get).map(s=>s.replace(/\s*\n\s*/g,' ').trim());
+      while(opts.length && !opts[opts.length-1]) opts.pop();
+      if(opts.length<2){ skipped.push({rn,reason:'选项缺失（不足2个）',ex:stem.slice(0,30)}); continue; }
+      let okOpt=true;
+      for(const L of ans) if(!opts[L.charCodeAt(0)-65]){ okOpt=false; break; }
+      if(!okOpt){ skipped.push({rn,reason:'答案指向的选项缺失（疑似图片题）',ex:stem.slice(0,30)}); continue; }
+    }
+    const diff=normDiff(get('diff'));
+    questions.push({ no:get('no')||String(questions.length+1), type, stem:normalizeTxt(stem),
+      opts:opts.map(normalizeTxt), ans, analysis:normalizeTxt(get('analysis')),
+      bank:normalizeTxt(bankV), line:normalizeTxt(lineV), ...(diff?{diff}:{}) });
+  }
+  const mode=o=>{ let k=null,n=0; for(const [a,b] of Object.entries(o)) if(b>n){n=b;k=a;} return k; };
+  const bankName = normalizeTxt(mode(bankNameMode)) || normalizeTxt(sheet.sheetName) || fileLabel;
+  const lineName = normalizeTxt(mode(lineMode)) || '';
+  for(const q of questions){ if(!q.bank) q.bank=bankName; if(!q.line && lineName) q.line=lineName; }
+  return { bankName, sheetName:sheet.sheetName, questions, skipped };
+}
+
+/* ---------------- CSV/TSV 解析兜底 ---------------- */
+function parseCSVText(text){
+  text=String(text==null?'':text).replace(/^\ufeff/,'');   /* Excel 导出的 CSV 常带 BOM，先剥掉防止首列名识别失败 */
+  const delim = (text.split('\n')[0].match(/\t/g)||[]).length > (text.split('\n')[0].match(/,/g)||[]).length ? '\t' : ',';
+  const rows=[]; let row=[],cell='',q=false;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(q){ if(ch==='"'){ if(text[i+1]==='"'){cell+='"';i++;} else q=false; } else cell+=ch; }
+    else if(ch==='"') q=true;
+    else if(ch===delim){ row.push(cell); cell=''; }
+    else if(ch==='\n'){ row.push(cell); rows.push(row); row=[]; cell=''; }
+    else if(ch!=='\r') cell+=ch;
+  }
+  if(cell!==''||row.length){ row.push(cell); rows.push(row); }
+  return rows.filter(r=>r.some(c=>c.trim()!==''));
+}
+function csvToBank(rowsArr, fileLabel){
+  /* 转成 rows 结构复用 rowsToBank：列键用纯列字母（A/B/C…，不带行号），表头行与数据行同列才能对上 */
+  const rows=rowsArr.map((r,i)=>{
+    const cells={};
+    r.forEach((v,j)=>{ if(String(v).trim()!=='') cells[String.fromCharCode(65+j)] = String(v).trim(); });
+    return {rn:i+1,cells};
+  });
+  return rowsToBank({sheetName:fileLabel.replace(/\.[^.]+$/,''), rows, imageRows:new Set()}, fileLabel);
+}
+
+/* ---------------- 导入流程（文件 → 预览 → 入库） ---------------- */
+async function importFiles(fileList, done){
+  const results=[];
+  for(const f of fileList){
+    try{
+      let parsed;
+      if(/\.csv$/i.test(f.name)){
+        parsed=[ csvToBank(parseCSVText(await f.text()), f.name) ];
+      }else if(/\.tsv$/i.test(f.name)){
+        parsed=[ csvToBank(parseCSVText(await f.text()), f.name) ];
+      }else{
+        parsed = (await parseXLSX(await f.arrayBuffer())).map(sh => rowsToBank(sh, f.name));
+      }
+      for(const p of parsed) results.push({file:f.name, ok:true, ...p});
+    }catch(e){ results.push({file:f.name, ok:false, error:e.message||String(e)}); }
+  }
+  return results;
+}
+/* 将导入结果合并入库（同名校题库合并，题干去重） */
+function commitImport(r, keepView){
+  let target = BANKS.find(b=>b.name===r.bankName);
+  if(!target){ target={id:uid(), name:r.bankName, createdAt:Date.now(), questions:[]}; BANKS.push(target); }
+  const existed=new Set(target.questions.map(q=>q.stem));
+  /* uid 由 库id:题号:序号 拼成；先查重全库，防止拼出与已有题相同的 uid（撞号会让错题/收藏/统计串到别的题上） */
+  const used=new Set(); for(const b of BANKS) for(const q of b.questions) used.add(q.uid);
+  let added=0;
+  for(const q of r.questions){
+    if(existed.has(q.stem)) continue;
+    existed.add(q.stem);
+    let u=target.id+':'+q.no+':'+(target.questions.length+1);
+    while(used.has(u)) u+='x';
+    used.add(u);
+    target.questions.push({...q, uid:u});
+    added++;
+  }
+  /* keepView=true 跳过 saveBanks 的联动重渲（saveBanks→renderBanksIfActive 在题库页会立即重建
+   * #view-banks，把还没入库的预览卡一并清掉）：多文件导入由调用方逐卡入库后统一安排刷新时机 */
+  saveBanks(keepView);
+  return {merged:added, total:target.questions.length};
+}
+</script>

@@ -1,0 +1,974 @@
+<script>
+/* ================================================================
+ * 模块五：数据统计
+ * ================================================================ */
+/* ---------------- 练习台账：全模块作答流水 ---------------- */
+let LEDGER_F='all';
+function ledgerRows(){
+  const rows=[];
+  for(const q of essayQs()) q.attempts.forEach((a,i)=>rows.push({m:'essay',mt:'申论',q:q.title||'（未命名）',att:a,idx:i,sc:bestScore(a),qid:q.id}));
+  for(const r of (DB.read('mockRuns',[])||[])) if(r.status==='done'){
+    const t=mockTotalInfo(r);
+    rows.push({m:'mock',mt:'模拟考',q:r.paperTitle||'模拟卷',att:{at:r.endAt||r.at,name:fmtDur(r.durMs||0)},idx:0,
+      sc:t&&t.pending===0?t.total:null,qid:r.id});
+  }
+  return rows.sort((x,y)=>y.att.at-x.att.at);
+}
+function openAttempt(mod,qid,i){
+  if(mod==='essay'){ const qs=essayQs(); const q=qs.find(x=>x.id===qid); if(!q)return;
+    setActive(q,i); saveEssayQs(qs); pickEssay(qid); switchView('essay'); }
+  else if(mod==='mock'){ MOCK_FOCUS=qid; switchView('mock'); }
+}
+function ledgerHtml(){
+  const rows=ledgerRows().filter(r=>LEDGER_F==='all'||r.m===LEDGER_F);
+  if(!rows.length) return '<div class="empty small">还没有作答记录，开始第一次练习吧。</div>';
+  return rows.slice(0,40).map(r=>`
+    <div data-openatt="${r.m}|${esc(r.qid)}|${r.idx}" class="small" style="display:flex;gap:8px;align-items:center;padding:8px 6px;border-radius:8px;cursor:pointer;flex-wrap:wrap;border-bottom:1px solid var(--line)">
+      <span class="muted" style="font-variant-numeric:tabular-nums">${fmtT(r.att.at)}</span>
+      <span class="tag ${r.m==='essay'?'blue':r.m==='iv'?'green':r.m==='mock'?'red':'gold'}">${r.mt}</span>
+      <span style="flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.q)}</span>
+      <span class="muted">${esc(r.att.name||('第'+(r.idx+1)+'次'))}</span>
+      ${r.sc!=null?`<b class="green">${r.sc}分</b>`:'<span class="muted">未评</span>'}
+    </div>`).join('')+(rows.length>40?`<div class="small muted" style="padding:6px">仅显示最近 40 条（共 ${rows.length} 条）</div>`:'');
+}
+function bindLedgerRows(){
+  $$('[data-openatt]').forEach(r=>r.onclick=()=>{
+    const p=r.dataset.openatt.split('|'); openAttempt(p[0],p[1],+p[2]); });
+}
+/* AI 用量卡：汇总 + 近 14 天 Token 量 + 分功能明细 + 最近调用（AIUSE 由 aiChat 成功请求后自动记录） */
+function aiUseCardHtml(){
+  const U=AIUSE||{}, tot=U.total||{};
+  if(!tot.calls) return `<div class="card"><h3>${ic('sparkles')} AI 用量</h3>
+    <div class="empty small">还没有 AI 调用记录。<br><span class="muted">各 AI 功能（问答／解析／出题／评分…）使用后会自动统计次数与 Token 量。</span></div></div>`;
+  const now=new Date(); const days=[];
+  const narrow=$('#mainWrap').clientWidth<560, DD=narrow?7:14, STEP=560/DD, BW=STEP-16;
+  for(let i=DD-1;i>=0;i--){ const dd=new Date(now.getFullYear(),now.getMonth(),now.getDate()-i);
+    const st=(U.byDay&&U.byDay[aiDayKey(dd)])||{}; days.push({d:dd,n:(st.in||0)+(st.out||0)}); }
+  const maxT=Math.max(1,...days.map(x=>x.n));
+  const feats=Object.entries(U.byFeat||{}).sort((a,b)=>((b[1].in||0)+(b[1].out||0))-((a[1].in||0)+(a[1].out||0)));
+  const lg=U.log||[];
+  return `<div class="card" id="st-aiuse">
+    <h3>${ic('sparkles')} AI 用量 <span class="small muted" style="font-weight:400">本机记录，随备份保留</span>
+      <button class="btn sm ghost" id="aiUseClear" style="margin-left:auto">清空统计</button></h3>
+    <div class="gridx">
+      <div class="stat"><div class="k">AI 调用</div><div class="v">${tot.calls}<small> 次</small></div></div>
+      <div class="stat"><div class="k">输入 Tokens</div><div class="v">${fmtTok(tot.in)}</div></div>
+      <div class="stat"><div class="k">输出 Tokens</div><div class="v">${fmtTok(tot.out)}</div></div>
+    </div>
+    <div class="small muted" style="margin:8px 0 0">近 ${DD} 天 Token 量（输入＋输出）${narrow?'（窄屏折叠为近 7 天）':''}</div>
+    <svg width="100%" height="92" viewBox="0 0 560 92" preserveAspectRatio="xMidYMid meet">
+      ${days.map((x,i)=>{const bx=i*STEP+8,bh=x.n/maxT*52;
+        return `<rect x="${bx}" y="${68-bh}" width="${BW}" height="${Math.max(bh,1)}" rx="3" style="fill:${x.n?'var(--primary)':'var(--line)'}"><title>${x.d.getMonth()+1}/${x.d.getDate()} · ${fmtTok(x.n)} tokens</title></rect>
+          <text x="${bx+BW/2}" y="${63-bh}" font-size="9" text-anchor="middle" style="fill:var(--ink2)" ${x.n?'':'opacity="0"'}>${fmtTok(x.n)}</text>
+          <text x="${bx+BW/2}" y="84" font-size="9" text-anchor="middle" style="fill:var(--muted)">${x.d.getMonth()+1}/${x.d.getDate()}</text>`;}).join('')}
+    </svg>
+    ${feats.length?`<div style="overflow-x:auto"><table class="tb"><thead><tr><th>功能</th><th>次数</th><th>输入</th><th>输出</th></tr></thead><tbody>
+      ${feats.map(([f,st])=>`<tr><td>${esc(aiFeatLabel(f))}</td><td>${st.calls||0}</td><td>${fmtTok(st.in||0)}</td><td>${fmtTok(st.out||0)}</td></tr>`).join('')}
+    </tbody></table></div>`:''}
+    ${lg.length?`<details class="fold" style="margin-top:8px"><summary>最近调用明细（${lg.length} 条）</summary>
+      <div style="overflow-x:auto"><table class="tb"><thead><tr><th>时间</th><th>功能</th><th>输入</th><th>输出</th></tr></thead><tbody>
+      ${lg.map(r=>`<tr><td class="muted small">${fmtT(r.at)}</td><td class="small">${esc(aiFeatLabel(r.feat))}${r.est?' <span class="muted" title="服务商未返回用量，按字符数估算">≈</span>':''}</td>
+        <td class="small">${fmtTok(r.in||0)}</td><td class="small">${fmtTok(r.out||0)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="small muted" style="margin-top:4px">带 ≈ 的是服务商未返回用量、按字符数估算的调用。</div></details>`:''}
+  </div>`;
+}
+function renderStats(){
+  const v=$('#view-stats');
+  const now=new Date(); const wk=isoWeek(now);
+  const wkStart=now.getTime()-((now.getDay()||7)-1)*86400000; /* 本周一 */
+  const wkAtt=ATTEMPTS.filter(a=>a.at>=new Date(new Date(wkStart).toDateString()).getTime());
+  const wkOk=wkAtt.filter(a=>a.ok).length;
+  const allOk=ATTEMPTS.filter(a=>a.ok).length;
+  const wrongN=Object.keys(WRONG).length;
+  /* 题目库统计 */
+  const es=essayStats(), ms=mockStats();
+  const matN=getMaterials().length;
+  /* 近14天 */
+  const pnarrow=$('#mainWrap').clientWidth<560, PDD=pnarrow?7:14, PSTEP=560/PDD, PBW=PSTEP-16;
+  const days=[]; for(let i=PDD-1;i>=0;i--){ const dd=new Date(now.getFullYear(),now.getMonth(),now.getDate()-i);
+    const ds=dd.toDateString(); days.push({d:dd,n:ATTEMPTS.filter(a=>new Date(a.at).toDateString()===ds).length}); }
+  const maxN=Math.max(1,...days.map(x=>x.n));
+  /* 各题库正确率 */
+  const byBank={};
+  for(const a of ATTEMPTS){ const q=findQ(a.u); if(!q)continue; const k=q.bankName||'未分类';
+    byBank[k]=byBank[k]||{n:0,ok:0}; byBank[k].n++; if(a.ok)byBank[k].ok++; }
+  const bankRows=Object.entries(byBank).sort((a,b)=>b[1].n-a[1].n);
+  v.innerHTML=`<div class="chipnav">${[
+    ['st-overview','总览'],['st-days','练习量'],['st-aiuse','AI 用量'],['st-banks','题库正确率'],
+    ['st-ledger','练习台账'],['st-weekly','备考周报']
+  ].map(([id2,t])=>`<a data-anch="${id2}">${t}</a>`).join('<span class="cv"></span>')}</div>
+  <div class="cols">
+    <div class="card" id="st-overview"><h3>${ic('chart-line')} 训练总览</h3>
+      <div class="gridx">
+      <div class="stat"><div class="k">本周刷题</div><div class="v">${wkAtt.length}<small> 题</small></div></div>
+      <div class="stat"><div class="k">本周正确率</div><div class="v ${wkAtt.length&&wkOk/wkAtt.length>=.8?'green':wkAtt.length&&wkOk/wkAtt.length>=.6?'gold':''}">${wkAtt.length?Math.round(wkOk/wkAtt.length*100)+'<small> %</small>':'<span class="na">本周未刷题</span>'}</div></div>
+      <div class="stat"><div class="k">累计练习</div><div class="v">${ATTEMPTS.length}<small> 题 · 正确率 ${ATTEMPTS.length?Math.round(allOk/ATTEMPTS.length*100):0}%</small></div></div>
+      <div class="stat"><div class="k">待巩固错题</div><div class="v red">${wrongN}<small> 题</small></div></div>
+      <div class="stat"><div class="k">申论（题库 ${es.count} · 本周 ${es.weekN} 次）</div><div class="v ${es.latest&&es.latest.total>=75?'green':es.latest&&es.latest.total>=60?'gold':''}">${es.latest?es.latest.total:'<span class="na">未开练</span>'}</div></div>
+      <div class="stat"><div class="k">模拟考（卷 ${ms.papers} · 完成 ${ms.runs} 次）</div><div class="v ${ms.latest!=null&&ms.latest>=85?'green':ms.latest!=null&&ms.latest>=70?'gold':ms.latest!=null?'red':''}">${ms.latest!=null?ms.latest+'<small> 分</small>':'<span class="na">未开练</span>'}</div></div>
+      <div class="stat"><div class="k">素材库</div><div class="v">${matN}<small> 条</small></div></div>
+      </div>
+    </div>
+    <div class="card" id="st-days">
+      <h3>${ic('calendar')} 近 ${PDD} 天练习量${pnarrow?'<span class="small muted" style="font-weight:400">（窄屏折叠为近 7 天）</span>':''}</h3>
+      ${days.some(x=>x.n)?`
+      <svg width="100%" height="110" viewBox="0 0 560 110" preserveAspectRatio="xMidYMid meet">
+        ${days.map((x,i)=>{const bx=i*PSTEP+8,bh=x.n/maxN*70;
+          return `<rect x="${bx}" y="${85-bh}" width="${PBW}" height="${Math.max(bh,1)}" rx="3" style="fill:${x.n?'var(--primary)':'var(--line)'}"><title>${x.d.getMonth()+1}/${x.d.getDate()} · ${x.n} 题</title></rect>
+            <text x="${bx+PBW/2}" y="${80-bh}" font-size="10" text-anchor="middle" style="fill:var(--ink2)" ${x.n?'':'opacity="0"'}>${x.n}</text>
+            <text x="${bx+PBW/2}" y="100" font-size="9" text-anchor="middle" style="fill:var(--muted)">${x.d.getMonth()+1}/${x.d.getDate()}</text>`;}).join('')}
+      </svg>`:`<div class="empty small" style="padding:14px 8px 16px">近 ${PDD} 天没有练习记录<br><button class="btn sm ghost" id="stGoPrac" style="margin-top:10px">${ic('play')} 去练习</button></div>`}
+    </div>
+    ${aiUseCardHtml()}
+    <div class="card" id="st-banks">
+        <h3>${ic('chart-column')} 各题库正确率</h3>
+        ${bankRows.length?bankRows.map(([k,st])=>{const pct=Math.round(st.ok/st.n*100);
+          return `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between;font-size:13px"><span>${esc(k)}</span><b class="${pct>=80?'green':pct>=60?'gold':'red'}">${pct}%</b></div>
+          <div class="bar"><i class="${pct>=80?'green':pct>=60?'gold':'red'}" style="width:${pct}%"></i></div></div>`;}).join('')
+        :'<div class="empty small">暂无数据</div>'}
+      </div>
+    <div class="card" id="st-ledger">
+      <h3>${ic('notebook')} 练习台账
+        <select id="ledFilter" style="width:auto;padding:3px 6px;font-size:12.5px;margin-left:8px">
+          <option value="all">全部模块</option><option value="essay">申论</option>
+          <option value="mock">模拟考</option>
+        </select>
+        <span class="small muted" style="font-weight:400">点击记录直达该题并激活该次作答</span></h3>
+      <div id="ledBody">${ledgerHtml()}</div>
+    </div>
+    <div class="card" id="st-weekly">
+      <h3>${ic('brain')} AI 备考周报</h3>
+      <div class="sub">汇总本周数据，生成薄弱点分析与下周改进建议。</div>
+      <button class="btn primary" id="wkBtn">${ic('sparkles')} 生成本周周报</button>
+      <div id="wkOut" style="margin-top:10px"></div>
+    </div>
+    </div>`;
+  const lf=$('#ledFilter'); if(lf){ lf.value=LEDGER_F;
+    lf.onchange=e=>{ LEDGER_F=e.target.value; $('#ledBody').innerHTML=ledgerHtml(); bindLedgerRows(); }; }
+  bindLedgerRows();
+  bindChipNav('#view-stats');
+  const gp=$('#stGoPrac'); if(gp) gp.onclick=()=>switchView('practice');
+  $('#wkBtn').onclick=genWeeklyReport;
+  const auc=$('#aiUseClear'); if(auc) auc.onclick=async()=>{ if(!await ecConfirm('清空 AI 用量统计？各功能下次调用后重新累计。',{danger:true,okText:'清空'})) return;
+    AIUSE={total:{calls:0,in:0,out:0},byFeat:{},byDay:{},log:[]}; saveAiUse(); renderStats(); };
+}
+async function genWeeklyReport(){
+  if(!requireAI()) return;
+  const btn=$('#wkBtn'); btn.classList.add('busy'); btn.innerHTML=ic('loader-circle','spin')+' 生成中…';
+  const now=new Date(); const wkStart=new Date(now.getFullYear(),now.getMonth(),now.getDate()-((now.getDay()||7)-1));
+  const wkAtt=ATTEMPTS.filter(a=>a.at>=wkStart.getTime());
+  const wkOk=wkAtt.filter(a=>a.ok).length;
+  const bankStats=Object.entries(wkAtt.reduce((m,a)=>{const q=findQ(a.u);if(!q)return m;const k=q.bankName||'未分类';m[k]=m[k]||[0,0];m[k][0]++;if(a.ok)m[k][1]++;return m;},{})).map(([k,v])=>k+' '+v[1]+'/'+v[0]).join('；');
+  const wrongSample=Object.entries(WRONG).slice(0,10).map(([qid,w])=>{const q=findQ(qid);return q?'- '+q.bankName+'：'+q.stem.slice(0,40):''}).filter(Boolean).join('\n');
+  const es=essayStats(), ms=mockStats();
+  const statsBlock='- 本周刷题：'+wkAtt.length+' 题，正确率 '+(wkAtt.length?Math.round(wkOk/wkAtt.length*100):0)+'%\n'
+    +'- 分题库：'+(bankStats||'无')+'\n'
+    +'- 当前错题本 '+Object.keys(WRONG).length+' 题，代表性错题：\n'+(wrongSample||'无')+'\n'
+    +'- 申论：题库 '+es.count+' 题，本周练 '+es.weekN+' 次'+(es.latest?'，最新得分 '+es.latest.total+'（'+(es.latest.title||'').slice(0,12)+'）':'')+'\n'
+    +'- 模拟考：累计完成 '+ms.runs+' 次'+(ms.latest!=null?'，最近一次 '+ms.latest+' 分':'')+(ms.best!=null?'，最佳 '+ms.best+' 分':'');
+  try{
+    const p=buildPrompt('weeklyReport',{statsBlock});
+    const txt=await aiChat([
+      {role:'system',content:p.system},{role:'user',content:p.user}
+    ],{feat:'weeklyReport',temperature:0.6});
+    $('#wkOut').innerHTML='<div class="aiout"><div class="md">'+mdToHtml(txt)+'</div></div>';
+  }catch(e){ toast('周报生成失败：'+e.message,true); }
+  finally{ btn.classList.remove('busy'); btn.innerHTML=ic('sparkles')+' 生成本周周报'; }
+}
+
+/* ================================================================
+ * 模块六：设置 & 数据管理
+ * ================================================================ */
+let EDIT_CFG = undefined;  /* undefined=表单关闭；null=新增；string=编辑该 id */
+let IMPORT_PAYLOAD=null;   /* 待导入的载荷（备份/保险库解密后），导入方式面板共用 */
+
+/* 导入方式面板：增量合并（推荐）/ 整体覆盖 / 取消（备份导入与保险库挂载共用） */
+function impModePanel(box){
+  box.innerHTML=`<div class="impbox">
+    <div class="small muted" style="margin-bottom:6px">${IMPORT_PAYLOAD._mode==='share'?'题库分享包':'完整备份'} · 导出于 ${esc((IMPORT_PAYLOAD._exportedAt||'').replace('T',' ').slice(0,16))}，选择导入方式：</div>
+    <div class="row">
+      <button class="btn sm primary" id="impMerge">${ic('plus')} 增量合并（推荐）</button>
+      <button class="btn sm" id="impReplace">${ic('rotate-ccw')} 整体覆盖</button>
+      <button class="btn sm ghost" id="impCancel">取消</button>
+    </div>
+    <div class="small muted" style="margin-top:6px">增量合并：题库按内容去重、本地优先，新题并入、统计补缺；整体覆盖：清空现有数据后完整恢复（两种方式导入前都会自动创建快照）。</div>
+  </div>`;
+  $('#impCancel').onclick=()=>{ IMPORT_PAYLOAD=null; box.style.display='none'; box.innerHTML=''; };
+  const apply=async mode=>{
+    const bId=mode==='merge'?'#impMerge':'#impReplace';
+    const b=$(bId), label=b.innerHTML;
+    b.classList.add('busy'); b.innerHTML=ic('loader-circle','spin')+' 导入中…';
+    try{
+      if(mode==='replace' && !await ecConfirm('整体覆盖将清空现有全部数据后恢复备份（导入前会自动快照，可撤销）。确定？',{danger:true,okText:'覆盖'})) return;
+      const rep=await applyImportPayload(IMPORT_PAYLOAD, mode);
+      toast(rep.note);
+      IMPORT_PAYLOAD=null; box.style.display='none'; box.innerHTML='';
+      renderSettings(); renderAiChip(); renderSnapList();
+    }catch(err){
+      /* 用户在快照闸门上点了取消：按「已取消」提示，不扣「导入失败」的帽子 */
+      const cancelled=String((err&&err.message)||'').startsWith('已取消');
+      toast(cancelled?err.message:'导入失败：'+err.message,true);
+    }finally{ b.classList.remove('busy'); b.innerHTML=label; }   /* 确认框点取消、导入失败都要把按钮还原，否则一直转圈 */
+  };
+  $('#impMerge').onclick=()=>apply('merge');
+  $('#impReplace').onclick=()=>apply('replace');
+}
+
+/* 挂载保险库状态与操作（File System Access，Chrome / Edge） */
+function renderMountStatus(){
+  const box=$('#mountBox'); if(!box) return;
+  box.style.display='block';
+  if(!vaultSupported()){
+    box.innerHTML='<div class="small muted">当前浏览器不支持挂载（需 Chrome / Edge），可使用「导出加密保险库 / 导入」手动备份。</div>';
+    return;
+  }
+  if(MOUNT){
+    box.innerHTML=`<div class="impbox" style="display:block">
+      <div class="small" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        ${ic('lock')} <b>已挂载保险库</b> <span class="tag green">${esc(MOUNT.name)}</span>
+        <span class="muted">上次同步 ${fmtT(MOUNT.lastSync)}</span>${MOUNT.lastErr?'<span class="small red">同步失败：'+esc(MOUNT.lastErr)+'</span>':''}
+        <span style="margin-left:auto"></span>
+        <button class="btn sm" id="mountSyncNow">${ic('rotate-ccw')} 立即同步</button>
+        <button class="btn sm danger" id="mountUnlinkBtn">${ic('x')} 解除挂载</button>
+      </div>
+      <div class="small muted" style="margin-top:4px">数据改动会在约 3 秒内自动加密写回该文件（关闭页面前也会尝试同步一次）；以本工具数据为准，同步会覆盖文件内容。</div>
+    </div>`;
+    $('#mountSyncNow').onclick=async()=>{ try{ await mountSync(); renderMountStatus(); toast('已同步到 '+MOUNT.name); }
+      catch(e){ toast('同步失败：'+e.message,true); } };
+    $('#mountUnlinkBtn').onclick=async()=>{ if(!await ecConfirm('解除挂载？加密文件保留在原位置，之后改动不再自动写回。',{okText:'解除'}))return;
+      await mountUnlink(); renderMountStatus(); toast('已解除挂载'); };
+    return;
+  }
+  if(MOUNT_REC && MOUNT_REC.handle){
+    box.innerHTML=`<div class="impbox" style="display:block">
+      <div class="small" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        ${ic('lock')} 曾挂载过 <b>${esc(MOUNT_REC.name||'保险库文件')}</b>，浏览器重启后需重新授权一次文件。
+        <span style="margin-left:auto"></span>
+        <button class="btn sm primary" id="mountGrantBtn">${ic('rotate-ccw')} 恢复同步</button>
+        <button class="btn sm danger" id="mountForgetBtn">${ic('trash-2')} 忘记</button>
+      </div></div>`;
+    $('#mountGrantBtn').onclick=async()=>{
+      const ok=await mountGrant();
+      if(ok){ renderMountStatus(); scheduleVaultSync(); toast('已恢复自动同步'); }
+      else toast('未获得文件读写授权',true);
+    };
+    $('#mountForgetBtn').onclick=async()=>{ await mountUnlink(); renderMountStatus(); toast('已忘记挂载记录'); };
+    return;
+  }
+  box.innerHTML=`<div class="row" style="margin-top:0">
+    <button class="btn" id="mountBtn">${ic('lock')} 挂载保险库文件（改动自动加密写回）</button>
+    <span class="small muted">选择 .ecvault 文件并输密码解锁；此后数据改动自动同步回该加密文件</span>
+  </div>`;
+  $('#mountBtn').onclick=async()=>{
+    let handle;
+    try{ handle=await mountPick(); }
+    catch(e){ if(e && e.name!=='AbortError') toast('选择文件失败：'+e.message,true); return; }
+    box.innerHTML=`<div class="impbox" style="display:block">
+      <div class="small muted" style="margin-bottom:6px">已选择 ${esc(handle.name)}，输入密码解锁挂载：</div>
+      <div class="row"><input type="password" id="mountPw" class="grow" placeholder="保险库密码" style="max-width:280px">
+        <button class="btn sm primary" id="mountGo">${ic('lock')} 解锁并挂载</button></div>
+    </div>`;
+    $('#mountGo').onclick=async()=>{
+      const b=$('#mountGo'); b.classList.add('busy'); b.innerHTML=ic('loader-circle','spin')+' 解锁中…';
+      try{
+        IMPORT_PAYLOAD=await mountUnlock(handle, $('#mountPw').value);
+        toast('解锁成功，请选择数据并入方式');
+        const ib=$('#impBox'); ib.style.display='block'; impModePanel(ib);
+        renderMountStatus();
+      }catch(err){ toast(err.message,true); }
+      finally{ b.classList.remove('busy'); b.innerHTML=ic('lock')+' 解锁并挂载'; }
+    };
+  };
+}
+let SET_TAB='set-ai';   /* 设置页当前板块（tab 化：一次只显示一个板块，替代整页堆叠） */
+/* AI 提示词草稿：编辑防抖自动暂存到 localStorage，切视图/刷新/强退都不丢；保存或恢复默认即清除 */
+let P_DRAFT=DB.read('promptDraft',{})||{};
+if(typeof P_DRAFT!=='object'||Array.isArray(P_DRAFT)) P_DRAFT={};
+function renderSettings(){
+  const v=$('#view-settings');
+  const usage=DB.usage();
+  const usagePct=Math.min(100,Math.round(usage/(5*1024*1024)*100));
+  /* 原 300+ 行大函数按板块拆成「页面模板 setXxxPageHtml + 绑定 bindSetXxx」各一组（纯搬移，行为不变） */
+  v.innerHTML=`<div class="chipnav">${[
+    ['set-ai','AI 接口'],['set-display','显示'],['set-prompts','AI 提示词'],['set-ext','外部出题'],
+    ['set-data','数据管理'],['set-backup','版本备份'],['set-about','关于']
+  ].map(([id2,t])=>`<a data-tab="${id2}" class="${SET_TAB===id2?'on':''}">${t}</a>`).join('<span class="cv"></span>')}</div>
+  <div class="setpages">
+${setAIPageHtml()}
+${setDisplayPageHtml()}
+${setPromptsPageHtml()}
+${setExtPageHtml()}
+${setDataPageHtml(usage,usagePct)}
+${setBackupPageHtml()}
+${setAboutPageHtml()}
+  </div>`;
+  bindSetAI(); bindSetTabs(); bindSetDisplay(); bindSetPrompts(); bindSetExt(); bindSetData(); bindSetBackup(); bindSetAbout();
+}
+function setAIPageHtml(){
+return `
+    <div class="setpage" id="set-ai">
+      <h3>${ic('key-round')} AI 接口配置 <span class="tag">多配置可随时切换</span></h3>
+      <div class="sub">支持任意 OpenAI 兼容接口（/chat/completions）。API Key 只保存在本机浏览器 localStorage，不会上传到任何第三方。</div>
+      ${SETTINGS.configs.map(c=>cfgCardHtml(c)).join('')}
+      <button class="btn" id="addCfg">${ic('plus')} 添加配置</button>
+      <div id="cfgForm"></div>
+    </div>
+`;
+}
+function bindSetAI(){
+  $('#addCfg').onclick=()=>{ EDIT_CFG=null; renderCfgForm(); };
+  $$('[data-use]').forEach(b=>b.onclick=()=>{ SETTINGS.activeId=b.dataset.use; saveSettings(); renderSettings(); toast('已切换当前 AI 配置'); });
+  $$('[data-edit]').forEach(b=>b.onclick=()=>{ EDIT_CFG=b.dataset.edit; renderCfgForm(); });
+  if(EDIT_CFG!==undefined) renderCfgForm();
+  $$('[data-del]').forEach(b=>b.onclick=async()=>{
+    const c=SETTINGS.configs.find(x=>x.id===b.dataset.del); if(!c)return;
+    if(!await ecConfirm('删除配置「'+c.name+'」？',{danger:true,okText:'删除'}))return;
+    SETTINGS.configs=SETTINGS.configs.filter(x=>x.id!==c.id);
+    if(SETTINGS.activeId===c.id) SETTINGS.activeId=null;
+    saveSettings(); renderSettings();
+  });
+  $$('[data-test]').forEach(b=>b.onclick=async()=>{
+    const c=SETTINGS.configs.find(x=>x.id===b.dataset.test); if(!c)return;
+    const r=b.closest('[data-cfg]').querySelector('[data-testout]');
+    if(!c.apiKey){ r.innerHTML='<span class="small red">请先填写 API Key</span>'; return; }
+    r.innerHTML='<span class="small muted">'+ic('loader-circle','spin')+' 测试中…</span>';
+    try{ const res=await aiTestConnection(c);
+      r.innerHTML='<span class="small green">'+ic('check')+' 连接成功（'+res.ms+'ms）：'+esc(res.msg||'')+'</span>'; }
+    catch(e){ r.innerHTML='<span class="small red">'+ic('x')+' '+esc(e.message)+'</span>'; }
+  });
+}
+function bindSetTabs(){
+  /* 设置页 tab 切换：一次只显示当前板块，chip 高亮，切换后回顶部（其余视图的 chipnav 锚点滚动不受影响） */
+  $$('#view-settings [data-tab]').forEach(a=>a.onclick=()=>{
+    SET_TAB=a.dataset.tab;
+    $$('#view-settings [data-tab]').forEach(x=>x.classList.toggle('on',x===a));
+    $$('#view-settings .setpages > .setpage').forEach(c=>{ c.style.display=c.id===SET_TAB?'':'none'; });
+    window.scrollTo(0,0);
+  });
+  $$('#view-settings .setpages > .setpage').forEach(c=>{ c.style.display=c.id===SET_TAB?'':'none'; });
+}
+function setDisplayPageHtml(){
+return `
+    <div class="setpage" id="set-display">
+      <h3>${ic('sliders-horizontal')} 显示设置</h3>
+      <div class="row">
+        <label class="field" style="min-width:180px"><b>字体大小</b>
+          <select id="zoomSel">${ZOOM_LEVELS.map(z=>`<option value="${z}" ${(SETTINGS.display.zoom||1)===z?'selected':''}>${Math.round(z*100)}%</option>`).join('')}</select></label>
+        <label class="field" style="min-width:160px"><b>界面主题</b>
+          <select id="themeSel"><option value="auto"${themeMode()==='auto'?' selected':''}>跟随系统</option><option value="light"${themeMode()==='light'?' selected':''}>浅色</option><option value="dark"${themeMode()==='dark'?' selected':''}>深色</option></select></label>
+      </div>
+      <label class="field" style="margin-top:2px"><b>界面风格</b>
+        <div class="pswatches" id="styleSel">${Object.entries(STYLES).map(([k,s])=>`
+          <button type="button" class="psw${styleMode()===k?' on':''}" data-style="${k}" title="${s.name}"><i style="background:${s.swatch}"></i>${s.name}</button>`).join('')}
+        </div>
+      </label>
+      <label class="field" style="margin-top:2px"><b>主题配色</b>
+        <div class="pswatches" id="palSel">${Object.entries(PALETTES).map(([k,p])=>`
+          <button type="button" class="psw${paletteMode()===k?' on':''}" data-pal="${k}" title="${p.name}"><i style="background:${p.swatch}"></i>${p.name}</button>`).join('')}
+        </div>
+      </label>
+      <div class="small muted">也可用左下角的放大 / 缩小按钮快捷调整，设置会自动保存。「跟随系统」随设备深色模式自动切换；配色主题与深浅色可任意组合，打印卷面始终为白纸不随主题。</div>
+    </div>
+`;
+}
+function bindSetDisplay(){
+  const zs=$('#zoomSel'); if(zs) zs.onchange=e=>{
+    SETTINGS.display={...(SETTINGS.display||{}),zoom:+e.target.value}; saveSettings(); applyZoom();
+    toast('显示比例 '+Math.round(+e.target.value*100)+'%'); };
+  const th=$('#themeSel'); if(th) th.onchange=()=>{
+    SETTINGS.display={...(SETTINGS.display||{}),theme:th.value}; saveSettings(); applyTheme();
+    toast(th.value==='auto'?'主题：跟随系统':th.value==='dark'?'主题：深色':'主题：浅色'); };
+  /* 配色主题：点击色板即换，即时生效并记住 */
+  $$('#palSel .psw').forEach(b=>b.onclick=()=>{
+    SETTINGS.display={...(SETTINGS.display||{}),palette:b.dataset.pal}; saveSettings(); applyTheme();
+    $$('#palSel .psw').forEach(x=>x.classList.toggle('on',x===b));
+    toast('配色：'+(PALETTES[b.dataset.pal]||{}).name);
+  });
+  /* 界面风格：公文信笺（宋体纸面卷宗封）/ 秩序台（冷灰无衬线工具栏）/ 备考驾驶舱（数据组件），与配色、深浅正交 */
+  $$('#styleSel .psw').forEach(b=>b.onclick=()=>{
+    SETTINGS.display={...(SETTINGS.display||{}),style:b.dataset.style}; saveSettings(); applyTheme();
+    $$('#styleSel .psw').forEach(x=>x.classList.toggle('on',x===b));
+    toast('风格：'+(STYLES[b.dataset.style]||{}).name);
+  });
+}
+function setPromptsPageHtml(){
+return `
+    <div class="setpage" id="set-prompts">
+      <h3>${ic('pencil')} AI 提示词（高级）</h3>
+      <div class="sub">每个提示词分三段：角色设定 / 任务说明 / 输出 JSON 模板。变量用 {{名称}} 占位，调用时自动替换；JSON 模板可一键校验美化；改坏后可恢复默认。提示词按模块主题分组，点组内条目展开编辑。</div>
+      ${(()=>{ const groups={};
+        const hasDraft=(k,p)=>['system','user','json'].some(f=>{ const d=(P_DRAFT[k]||{})[f]; return d!=null&&d!==((SETTINGS.prompts[k]&&SETTINGS.prompts[k][f])||p[f]); });
+        const pv=(k,p,f)=>{ const d=(P_DRAFT[k]||{})[f]; const eff=(SETTINGS.prompts[k]&&SETTINGS.prompts[k][f])||p[f]; return (d!=null&&d!==eff)?d:eff; };
+        Object.entries(DEFAULT_PROMPTS).forEach(([k,p])=>{ const g=String(p.label).split(' · ')[0]||'其他'; (groups[g]=groups[g]||[]).push([k,p]); });
+        return Object.entries(groups).map(([g,items])=>`
+        <div class="psgroup">
+          <div class="psg-title">${esc(g)} <span class="tag">${items.length} 项</span></div>
+          ${items.map(([k,p])=>`
+          <details class="fold">
+            <summary>${esc(p.label.split(' · ').slice(1).join(' · ')||p.label)} <span class="tag ${SETTINGS.prompts[k]?'gold':''}">${SETTINGS.prompts[k]?'已自定义':'默认'}</span>${hasDraft(k,p)?'<span class="tag gold">有草稿</span>':''}</summary>
+        <div class="bd">
+          ${hasDraft(k,p)?'<div class="small gold" style="margin:6px 0">检测到上次未保存的编辑已自动暂存并回填到下方，点「保存此提示词」正式生效，或「恢复默认」连同草稿一并清除。</div>':''}
+          <div class="small muted" style="margin:6px 0">可用变量：${esc(p.vars)}</div>
+          <label class="field"><b>① System 角色设定</b>
+            <textarea data-pk="${k}" data-pf="system" style="min-height:46px;font-size:13px">${esc(pv(k,p,'system'))}</textarea></label>
+          <label class="field"><b>② 任务说明</b>
+            <textarea data-pk="${k}" data-pf="user" style="min-height:120px;font-size:13px">${esc(pv(k,p,'user'))}</textarea></label>
+          ${p.json?`<label class="field"><b>③ 输出 JSON 模板（保持英文键名，中文说明会由 AI 替换为实际内容）</b>
+            <textarea class="code" data-pk="${k}" data-pf="json" style="min-height:190px">${esc(pv(k,p,'json'))}</textarea></label>`:''}
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <button class="btn sm primary" data-psave="${k}">保存此提示词</button>
+            ${p.json?'<button class="btn sm" data-pfmt="'+k+'">校验并美化 JSON</button>':''}
+            <button class="btn sm" data-preset="${k}">恢复默认</button>
+          </div>
+        </div>
+          </details>`).join('')}
+        </div>`).join('')})()}
+    </div>
+`;
+}
+function bindSetPrompts(){
+  $$('[data-psave]').forEach(b=>b.onclick=()=>{
+    const k=b.dataset.psave;
+    const sys=document.querySelector('[data-pk="'+k+'"][data-pf="system"]').value;
+    const usr=document.querySelector('[data-pk="'+k+'"][data-pf="user"]').value;
+    if(!usr.trim()){ toast('任务说明不能为空',true); return; }
+    const cfg={system:sys,user:usr};
+    const jt=document.querySelector('[data-pk="'+k+'"][data-pf="json"]');
+    if(jt){
+      try{ JSON.parse(jt.value); cfg.json=jt.value; }
+      catch(e){ toast('JSON 模板无效：'+e.message+'（可点「校验并美化 JSON」定位错误）',true); return; }
+    }
+    SETTINGS.prompts[k]=cfg; saveSettings();
+    if(P_DRAFT[k]){ delete P_DRAFT[k]; DB.write('promptDraft',P_DRAFT); }   /* 已正式保存，清掉草稿 */
+    toast('已保存提示词：'+DEFAULT_PROMPTS[k].label);
+    renderSettings();
+  });
+  $$('[data-pfmt]').forEach(b=>b.onclick=()=>{
+    const ta=document.querySelector('[data-pk="'+b.dataset.pfmt+'"][data-pf="json"]');
+    try{ ta.value=JSON.stringify(JSON.parse(ta.value),null,2); toast('JSON 有效，已美化格式'); }
+    catch(e){ toast('JSON 无效：'+e.message,true); }
+  });
+  $$('[data-preset]').forEach(b=>b.onclick=()=>{
+    const k=b.dataset.preset, customized=!!SETTINGS.prompts[k];
+    if(!customized&&!P_DRAFT[k]){ toast('该提示词本来就是默认值'); return; }
+    if(customized){ delete SETTINGS.prompts[k]; saveSettings(); }
+    /* 只编辑过、还没保存的草稿一并清掉：面板文案承诺的就是「恢复默认连同草稿一并清除」 */
+    if(P_DRAFT[k]){ delete P_DRAFT[k]; DB.write('promptDraft',P_DRAFT); }
+    renderSettings(); toast('已恢复默认提示词');
+  });
+  /* 提示词草稿：编辑防抖暂存（切视图/刷新/强退后自动回填，见渲染段的「有草稿」标记） */
+  $$('#view-settings [data-pk]').forEach(t=>t.oninput=debounce(()=>{
+    const k=t.dataset.pk, f=t.dataset.pf; if(!k||!f) return;
+    P_DRAFT[k]=P_DRAFT[k]||{}; P_DRAFT[k][f]=t.value;
+    DB.write('promptDraft',P_DRAFT);
+  },600));
+}
+function setExtPageHtml(){
+return `
+    <div class="setpage" id="set-ext">
+      <h3>${ic('external-link')} 外部出题提示词</h3>
+      <div class="sub">把提示词复制到任意其他 AI / Agent（网页版 DeepSeek、智谱清言、ChatGPT 等），替换其中的【】占位后发送；把返回的 JSON 全选复制，回到对应模块「题目管理 → 导入」粘贴即可入库。</div>
+      ${Object.entries(EXTERNAL_PROMPTS).map(([k,p])=>`
+      <details class="fold">
+        <summary>${ic({written:'notebook-pen',essay:'pen-tool',iv:'mic',sp:'megaphone'}[k]||'sparkles')} ${p.label}</summary>
+        <div class="bd">
+          <textarea class="code" readonly style="min-height:210px">${esc(p.prompt)}</textarea>
+          <div style="margin-top:6px"><button class="btn sm primary" data-copyext="${k}">${ic('copy')} 复制此提示词</button></div>
+        </div>
+      </details>`).join('')}
+    </div>
+`;
+}
+function bindSetExt(){
+  $$('[data-copyext]').forEach(b=>b.onclick=()=>copyText(EXTERNAL_PROMPTS[b.dataset.copyext].prompt));
+}
+function setDataPageHtml(usage,usagePct){
+return `
+    <div class="setpage" id="set-data">
+      <h3>${ic('save')} 数据管理</h3>
+      <div class="sub">所有数据（题库/错题/申论记录）保存在本机浏览器。换电脑或换浏览器前请先导出备份；加密保险库文件内容不可读，可放心传输，密码请另行告知对方。</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <button class="btn primary" id="expBtn">${ic('download')} 导出全部数据（明文 JSON）</button>
+        <label title="不勾选：导出文件不含 AI 接口密钥，发给他人也安全，换机恢复后在「AI 接口」里补填即可" style="display:flex;align-items:center;gap:6px;margin:0;font-size:13.5px;color:var(--ink2);cursor:pointer"><input type="checkbox" id="expKeys" style="width:auto"> 包含 AI 接口密钥</label>
+        <button class="btn" id="vaultExpBtn">${ic('lock')} 导出加密保险库</button>
+        <button class="btn" id="impBtn">${ic('upload')} 导入备份 / 保险库</button>
+        <input type="file" id="impFile" accept=".json,.ecvault,.txt" style="display:none">
+        <button class="btn" id="cleanBtn" title="删除指向已不存在题目的残留记录：错题调度、作答统计、收藏、笔记、AI 逐项解析、AI 问答。删题库/换题库后这些记录永远不会再被用到，清掉可腾出空间">${ic('rotate-ccw')} 清理失效记录</button>
+        <button class="btn danger" id="clrBtn">${ic('trash-2')} 清空全部数据</button>
+      </div>
+      <div id="vaultExpBox" style="display:none;margin-top:10px"></div>
+      <div id="impBox" style="display:none;margin-top:10px"></div>
+      <div id="mountBox" style="display:none;margin-top:10px"></div>
+      <div style="margin-top:12px" class="small muted">本地存储占用：${(usage/1024/1024).toFixed(2)} MB（约 ${usagePct}%）</div>
+      <div class="bar" style="margin-top:4px"><i class="${usagePct>85?'red':usagePct>60?'gold':'green'}" style="width:${usagePct}%"></i></div>
+    </div>
+`;
+}
+function bindSetData(){
+  /* 导出默认剥掉 AI apiKey（勾选「包含 AI 接口密钥」才带上）：备份文件常被转发，key 不该跟着走 */
+  $('#expBtn').onclick=()=>{
+    const withKeys=!!($('#expKeys')&&$('#expKeys').checked);
+    const data={_app:'exam-copilot',_version:1,_exportedAt:new Date().toISOString(),data:{}};
+    for(const k of DB.keys()) data.data[k]=withKeys?DB.read(k,null):stripKeysDeep(DB.read(k,null));
+    download('exam-copilot-backup-'+todayStr()+'.json', JSON.stringify(data,null,1), 'application/json');
+    toast(withKeys?'备份已导出（含 AI Key，妥善保管）':'备份已导出（不含 AI Key）');
+  };
+  /* 加密保险库导出面板 */
+  $('#vaultExpBtn').onclick=()=>{
+    const box=$('#vaultExpBox');
+    if(box.dataset.open){ box.dataset.open=''; box.style.display='none'; box.innerHTML=''; return; }
+    box.dataset.open='1'; box.style.display='block';
+    box.innerHTML=`<div class="impbox">
+      <div class="row" style="align-items:flex-start">
+        <label class="field" style="min-width:180px"><b>导出范围</b>
+          <select id="vScope">
+            <option value="full">全部数据（完整备份，含作答记录）</option>
+            <option value="banks">仅题库（分享包，不含个人作答/错题）</option>
+          </select></label>
+        <label class="field" style="min-width:180px"><b>密码（至少 6 位）</b><input type="password" id="vPw1" placeholder="保险库密码"></label>
+        <label class="field" style="min-width:180px"><b>再输一次密码</b><input type="password" id="vPw2" placeholder="重复输入"></label>
+      </div>
+      <button class="btn sm primary" id="vGo">${ic('lock')} 生成加密文件</button>
+      <div class="small muted" style="margin-top:6px">AES-256-GCM + PBKDF2（31 万次迭代）加密，文件内容不可读；凭密码恢复或分享，密码不会写进文件。</div>
+    </div>`;
+    $('#vGo').onclick=async()=>{
+      const pw=$('#vPw1').value, pw2=$('#vPw2').value, scope=$('#vScope').value;
+      if(pw.length<6){ toast('密码至少 6 位',true); return; }
+      if(pw!==pw2){ toast('两次输入的密码不一致',true); return; }
+      const b=$('#vGo'); b.classList.add('busy'); b.innerHTML=ic('loader-circle','spin')+' 加密中…';
+      try{
+        const env=await vaultEncrypt(vaultPayload(scope), pw);
+        download('exam-copilot-'+(scope==='banks'?'share-':'vault-')+todayStr()+'.ecvault', JSON.stringify(env), 'application/json');
+        toast('加密保险库已导出（'+(scope==='banks'?'仅题库分享包':'全部数据')+'）');
+        box.dataset.open=''; box.style.display='none'; box.innerHTML='';
+      }catch(err){ toast('加密失败：'+err.message,true); }
+      finally{ b.classList.remove('busy'); b.innerHTML=ic('lock')+' 生成加密文件'; }
+    };
+  };
+  $('#impBtn').onclick=()=>$('#impFile').click();
+  /* 导入：自动识别 明文备份 / v2载荷 / 加密保险库（先输密码），再选增量合并或整体覆盖 */
+  IMPORT_PAYLOAD=null;
+  $('#impFile').onchange=async e=>{
+    const f=e.target.files[0]; e.target.value=''; if(!f)return;
+    const box=$('#impBox'); box.style.display='block';
+    let j;
+    try{ j=JSON.parse(await f.text()); }
+    catch(_){ toast('文件不是有效的 JSON（备份/保险库均为 JSON 格式）',true); return; }
+    if(j && j.fmt==='ecvault'){
+      IMPORT_PAYLOAD=null;
+      box.innerHTML=`<div class="impbox">
+        <div class="small muted" style="margin-bottom:6px">已识别加密保险库（${esc(f.name)}），输入密码解密：</div>
+        <div class="row"><input type="password" id="impPw" class="grow" placeholder="保险库密码" style="max-width:280px">
+        <button class="btn sm primary" id="impDec">${ic('lock')} 解密</button></div>
+      </div>`;
+      $('#impDec').onclick=async()=>{
+        const b=$('#impDec'); b.classList.add('busy'); b.innerHTML=ic('loader-circle','spin')+' 解密中…';
+        try{
+          IMPORT_PAYLOAD=await vaultDecrypt(j, $('#impPw').value);
+          toast('解密成功，请选择导入方式');
+          impModePanel(box);
+        }catch(err){ toast(err.message,true); }
+        finally{ b.classList.remove('busy'); b.innerHTML=ic('lock')+' 解密'; }
+      };
+      return;
+    }
+    if(!j || j._app!=='exam-copilot'){ toast('无法识别的文件：请选择本工具导出的备份或 .ecvault 保险库',true); return; }
+    IMPORT_PAYLOAD=j;
+    impModePanel(box);
+  };
+  /* 清理失效记录：指向已不存在题目的残留（删库/换版后 uid 永不复现，这些记录只会白占空间）。
+   * 删除题库保留练习记录是既有口径，这里只提供手动清理，不做自动删除 */
+  $('#cleanBtn').onclick=async()=>{
+    const idx=qIndex();
+    const scan=o=>{ let n=0; for(const k of Object.keys(o)){ if(!idx.has(k)){ delete o[k]; n++; } } return n; };
+    const targets=[
+      ['错题调度',WRONG,saveWrong],['作答统计',QSTAT,saveQStat],
+      ['收藏',FAVS,saveFavs],['笔记',NOTES,saveNotes],
+      ['AI逐项解析',AIOPT,saveAiOpt],['AI问答',AIQA,saveAiqa]];
+    const det=[]; let del=0;
+    for(const t of targets){ const n=scan(t[1]); t[3]=n; if(n){ det.push(t[0]+' '+n+' 条'); del+=n; } }
+    if(!del){ toast('没有失效记录：所有记录都能对应到现存题目'); return; }
+    if(!await ecConfirm(`发现 ${del} 条失效记录（题目已不存在，永远不会再被用到）：${det.join('、')}。删除前会自动创建快照，可从「版本备份」找回。`,{danger:true,okText:'清理'})) return;
+    if(!await snapGuard('清理失效记录前')) return;
+    for(const t of targets){ if(t[3]) t[2](); }
+    toast('已清理 '+del+' 条失效记录（可从「版本备份」找回）');
+  };
+  $('#clrBtn').onclick=async()=>{
+    if(!await ecConfirm('确定清空全部数据？包括题库、错题、申论记录，不可恢复！',{danger:true,okText:'继续'}))return;
+    if(!await ecConfirm('再次确认：真的要全部清空吗？（会先自动创建快照，可从「版本备份」恢复；清空后页面会自动刷新）',{danger:true,okText:'全部清空'}))return;
+    if(!await snapGuard('清空全部数据前')) return;
+    Object.keys(localStorage).filter(k=>k.startsWith('ecp:')).forEach(k=>localStorage.removeItem(k));
+    /* 留下「已清空」标记：部署版的种子只在 ec:seedVer 与 ec:banks 都不存在时灌入。
+     * 不留的话刷新一下种子就全回来了，「清空」变成一句空话 */
+    try{ localStorage.setItem('ecp:seedVer',JSON.stringify('cleared')); }catch(e){}   /* 写成合法 JSON：导出时 DB.read 会读到它 */
+    /* 整页重载：作答统计、收藏、笔记、AI 记录等十几份模块级缓存还留在内存里，不重载的话
+     * 下一次保存就把旧数据原样写回来。重载后所有状态从（已清空的）存储重新读入 */
+    location.reload();
+  };
+}
+function setBackupPageHtml(){
+return `
+    <div class="setpage" id="set-backup">
+      <h3>${ic('history')} 版本备份（本地快照）</h3>
+      <div class="sub">导入 / 清空 / 删除题库等危险操作前会自动创建快照（内容有变化才生成，自动类保留最近 20 份）；手动创建的可长期保留。恢复前会先自动快照当前状态，随时可再换回。快照存于本浏览器 IndexedDB，不占 localStorage。</div>
+      <div class="row" style="margin-bottom:8px">
+        <input type="text" id="snapLabel" class="grow" placeholder="快照备注（可空，如：导入党建题库前）" style="max-width:360px">
+        <button class="btn sm primary" id="snapNew">${ic('plus')} 创建快照</button>
+      </div>
+      <div id="snapList"><div class="small muted">加载中…</div></div>
+    </div>
+`;
+}
+/* 版本备份列表（IndexedDB 快照）。独立成顶层函数：导入面板、清理失效记录这些动作完成后都要刷新它。
+ * 原先嵌在 bindSetBackup 里，设置页拆成七对绑定函数后别处就调不到了——导入明明成功，
+ * 却因为这一句 ReferenceError 被 catch 住，弹出红色的「导入失败」 */
+async function renderSnapList(){
+  const el=$('#snapList'); if(!el) return;
+  let list;
+  try{ list=await snapList(); }catch(_){ el.innerHTML='<div class="small red">IndexedDB 不可用，无法使用快照功能</div>'; return; }
+  if(!list.length){ el.innerHTML='<div class="empty small">还没有快照。创建一个，或在进行危险操作时自动生成。</div>'; return; }
+  el.innerHTML=`<div style="overflow-x:auto"><table class="tb"><thead><tr><th>时间</th><th>备注</th><th>类型</th><th>大小</th><th></th></tr></thead><tbody>
+    ${list.map(s=>`<tr>
+      <td class="small muted" style="white-space:nowrap">${fmtT(s.at)}</td>
+      <td class="small">${esc(s.label||'—')}</td>
+      <td><span class="tag ${s.trigger==='auto'?'':'blue'}">${s.trigger==='auto'?'自动':'手动'}</span></td>
+      <td class="small muted">${(s.size/1024).toFixed(1)} KB</td>
+      <td style="white-space:nowrap">
+        <button class="btn sm primary" data-snaprestore="${esc(s.id)}">${ic('rotate-ccw')} 恢复</button>
+        <button class="btn sm" data-snapexport="${esc(s.id)}">${ic('download')} 导出</button>
+        <button class="btn sm danger" data-snapdel="${esc(s.id)}">${ic('trash-2')}</button>
+      </td></tr>`).join('')}
+  </tbody></table></div>`;
+  $$('[data-snaprestore]').forEach(b=>b.onclick=async()=>{
+    const id=b.dataset.snaprestore;
+    if(!await ecConfirm('恢复到该快照？当前数据会先自动快照，可随时再换回，恢复后页面将刷新。',{okText:'恢复'})) return;
+    try{ await snapRestore(id); location.reload(); }
+    catch(err){ toast('恢复失败：'+err.message,true); }
+  });
+  $$('[data-snapexport]').forEach(b=>b.onclick=async()=>{
+    const snap=await snapGet(b.dataset.snapexport); if(!snap){ toast('快照不存在',true); return; }
+    /* 快照库里原样留存（恢复时要连 key 一起还原）；导出成文件的这份剥掉 AI apiKey */
+    let text=snap.text;
+    try{ text=JSON.stringify(stripKeysDeep(JSON.parse(snap.text))); }catch(_){}
+    download('exam-copilot-snapshot-'+fmtT(snap.at).replace(/[-: ]/g,'')+'.json', text, 'application/json');
+    toast('快照已导出（不含 AI Key）');
+  });
+  $$('[data-snapdel]').forEach(b=>b.onclick=async()=>{
+    if(!await ecConfirm('删除该快照？',{danger:true,okText:'删除'})) return;
+    await snapDelete(b.dataset.snapdel); renderSnapList(); toast('快照已删除');
+  });
+}
+function bindSetBackup(){
+  renderSnapList();
+  renderMountStatus();
+  $('#snapNew').onclick=async()=>{
+    const label=($('#snapLabel')&&$('#snapLabel').value.trim())||'手动快照';
+    await snapSave(label,'manual');
+    if($('#snapLabel')) $('#snapLabel').value='';
+    renderSnapList(); toast('快照已创建：'+label);
+  };
+}
+function setAboutPageHtml(){
+return `
+    <div class="setpage" id="set-about">
+      <h3>${ic('info')} 关于</h3>
+      <div class="small">备考 Copilot Preview —— 单文件零依赖备考训练工具（笔试刷题 / 申论打磨 / 模拟考试）。<br>
+      建议使用 Chrome / Edge 浏览器；数据不出本机。如遇 AI 调用跨域(CORS)失败，可更换支持浏览器直连的接口地址。</div>
+      <div style="margin-top:14px">
+        <div class="small" style="font-weight:600;margin-bottom:6px">${ic('history')} 版本与更新</div>
+        <div class="small muted">当前版本 <b>${EC_VERSION}</b><span id="updMeta"></span></div>
+        <div id="updOut" style="margin-top:8px"></div>
+        <div class="row" style="margin-top:8px">
+          <button class="btn sm" id="updBtn">${ic('history')} 检查更新</button>
+          <a class="btn sm" id="updDl" href="https://github.com/${EC_REPO}/releases/latest/download/exam-copilot-preview.html" target="_blank" rel="noopener" hidden>${ic('download')} 下载新版</a>
+          <a class="btn sm" id="updRel" href="https://github.com/${EC_REPO}/releases/latest" target="_blank" rel="noopener" hidden>${ic('external-link')} 发布页</a>
+        </div>
+        <div class="small muted" style="margin-top:6px">启动后每日静默检查一次（仅访问 GitHub Releases，不上传任何数据）；下载新文件替换旧 HTML 即完成更新，本机数据不受影响。</div>
+      </div>
+      <div style="margin-top:14px">
+        <div class="small" style="font-weight:600;margin-bottom:6px">${ic('message-square')} 反馈</div>
+        <label class="small" style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="fbDiag" checked style="width:auto"> 附上环境信息（应用版本 / 浏览器 / 存储用量，<b>不含</b>任何题目与作答数据）</label>
+        <div class="row" style="margin-top:8px">
+          <button class="btn sm primary" id="fbIssue">${ic('circle-alert')} 去 GitHub 提 Issue</button>
+          <button class="btn sm" id="fbCopy">${ic('copy')} 复制环境信息</button>
+        </div>
+        <details class="hintfold" style="margin-top:8px">
+          <summary>没有 GitHub 账号？用微信公众号反馈</summary>
+          <div class="hfbody small muted">打开微信，搜索并关注公众号「观溳」，直接发送消息描述问题。建议先点「复制环境信息」，把内容一并粘贴给作者，方便定位（信息里没有任何你的题目与作答内容）。</div>
+        </details>
+      </div>
+      <details class="hintfold" style="margin-top:12px">
+        <summary>免责声明</summary>
+        <div class="hfbody small muted">
+          <p style="margin:6px 0"><b>一、功能边界。</b>备考 Copilot（下称「本应用」）是一个离线单文件工具，仅提供题目练习、错题复习、组卷打印、统计等软件功能本身；本应用不提供、不内置、不分发任何受版权保护的题库内容，应用预置的示例题目为自编演示数据，仅用于展示功能。</p>
+          <p style="margin:6px 0"><b>二、导入内容与版权。</b>使用者通过导入、粘贴等方式加入本应用的题目、材料、解析等内容（下称「导入内容」），其来源、准确性、合法性与版权由使用者自行确认并承担相应责任。本应用不审查、不背书导入内容，也不将其上传至任何服务器；使用者应确保导入内容仅用于个人学习等合法用途，并遵守相关法律法规及所在单位的规定。</p>
+          <p style="margin:6px 0"><b>三、按现状提供。</b>本应用按「现状」提供，在法律允许的最大范围内，作者不对本应用作出任何明示或默示的保证（包括但不限于适销性、特定用途适用性、不侵犯第三方权利、数据不丢失）；因使用或无法使用本应用所造成的任何直接或间接损失，作者在法律允许的范围内不承担赔偿责任。</p>
+          <p style="margin:6px 0"><b>四、AI 相关功能。</b>涉及人工智能的功能（出题、解析、评分、问答等）需使用者自行配置第三方模型接口；生成内容由算法自动产出，可能存在错误，须自行核对后再使用；由此产生的接口费用与合规责任由使用者自行承担。</p>
+          <p style="margin:6px 0"><b>五、数据与备份。</b>本应用的全部数据保存在浏览器本地存储中。请定期使用「版本备份 / 数据管理」导出备份；因浏览器清理、存储配额、设备故障等原因导致的数据丢失，作者不承担责任。</p>
+        </div>
+      </details>
+    </div>
+`;
+}
+/* ---------------- 版本与更新 / 反馈 ----------------
+ * 更新：设置→关于 检查 GitHub Releases（启动后每日静默至多一次，这是全应用唯一的联网检查，
+ * 不上传任何数据）；新版下载直达 releases 产物附件，替换 HTML 文件即完成更新。
+ * 反馈：生成环境信息（仅元数据，不含题目与作答内容），GitHub Issue 深链接预填，
+ * 或复制后经公众号「观溳」消息发送——应用无服务器无法自动上报，跳转与复制是零后端的最佳形态 */
+const EC_REPO = 'YZhuAndrew/exam-copilot-preview';
+function verGreater(a, b) {   /* 版本号 a > b？段数字逐段比较，缺段补 0；任一段非数字返回 false */
+  const pa = String(a).split('.'), pb = String(b).split('.');
+  if (pa.some(x => !/^\d+$/.test(x)) || pb.some(x => !/^\d+$/.test(x))) return false;
+  const n = Math.max(pa.length, pb.length);
+  for (let i = 0; i < n; i++) {
+    const x = +(pa[i] || 0), y = +(pb[i] || 0);
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+function diagInfo() {   /* 反馈诊断信息：只有版本与用量元数据，绝不包含题目、作答与个人内容 */
+  let nB = 0, nQ = 0;
+  try { nB = BANKS.length; nQ = BANKS.reduce((n, b) => n + b.questions.length, 0); } catch (_) {}
+  return ['应用版本: ' + EC_VERSION,
+    '浏览器: ' + navigator.userAgent,
+    '语言: ' + navigator.language,
+    '视口: ' + innerWidth + '×' + innerHeight,
+    '本地存储用量: ' + (DB.usage() / 1048576).toFixed(1) + ' MB（仅大小）',
+    '题库: ' + nB + ' 个 / ' + nQ + ' 题（仅数量）',
+    '在线: ' + navigator.onLine,
+    '时间: ' + fmtT(Date.now())].join('\n');
+}
+function issueUrl(withDiag) {
+  const body = '### 问题描述\n\n（请在此描述遇到的问题或建议）\n\n### 环境\n'
+    + (withDiag ? diagInfo() : '（未附）') + '\n';
+  return 'https://github.com/' + EC_REPO + '/issues/new?title='
+    + encodeURIComponent('反馈（' + EC_VERSION + '）') + '&body=' + encodeURIComponent(body);
+}
+function renderUpdateOut(u) {
+  const out = $('#updOut'); if (!out) return;
+  const dl = $('#updDl'), rel = $('#updRel');
+  const meta = $('#updMeta');
+  if (meta) meta.textContent = u && u.checkedAt ? ' · 上次检查 ' + fmtT(u.checkedAt) : '';
+  if (!u) { out.innerHTML = '<div class="small muted">尚未检查过更新。</div>'; if (rel) rel.hidden = false; return; }
+  if (u.none) { out.innerHTML = '<div class="small muted">仓库暂无发布版本。</div>'; if (rel) rel.hidden = false; if (dl) dl.hidden = true; return; }
+  if (verGreater(String(u.tag || '').replace(/^v/, ''), EC_VERSION)) {
+    out.innerHTML = '<div class="small"><span class="tag gold">新版本 ' + esc(u.tag) + ' 可用</span>'
+      + (u.at ? ' <span class="muted">' + fmtT(u.at) + ' 发布</span>' : '') + '</div>'
+      + (u.body ? '<div class="analysis small" style="margin-top:8px">' + mdToHtml(String(u.body).slice(0, 1200)) + '</div>' : '');
+    if (dl) dl.hidden = false;
+    if (rel) rel.hidden = false;
+  } else {
+    out.innerHTML = '<div class="small green">✓ 已是最新（发布版 ' + esc(u.tag) + '）</div>';
+    if (dl) dl.hidden = true;
+    if (rel) rel.hidden = false;
+  }
+}
+async function checkUpdate(force) {
+  const GATE = 20 * 3600 * 1000;
+  const u0 = DB.read('updateInfo', null);
+  if (!force && u0 && u0.checkedAt && Date.now() - u0.checkedAt < GATE) return u0;   /* 每日至多一次 */
+  let u;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort('timeout'), 8000);
+    const res = await fetch('https://api.github.com/repos/' + EC_REPO + '/releases/latest',
+      { headers: { Accept: 'application/vnd.github+json' }, signal: ctrl.signal });
+    clearTimeout(timer);
+    if (res.status === 404) u = { tag: '', body: '', url: 'https://github.com/' + EC_REPO + '/releases', at: 0, none: true };
+    else {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const j = await res.json();
+      u = { tag: String(j.tag_name || ''), body: String(j.body || ''),
+        url: String(j.html_url || ('https://github.com/' + EC_REPO + '/releases')), at: +(new Date(j.published_at || 0)) || 0 };
+    }
+    u.checkedAt = Date.now();
+    DB.write('updateInfo', u);
+  } catch (_) {
+    if (force) throw new Error('检查失败：网络不可达或 GitHub 访问受限');
+    return u0;   /* 自动检查一律静默 */
+  }
+  return u;
+}
+function bindSetAbout() {
+  const btn = $('#updBtn'); if (!btn) return;
+  btn.onclick = async () => {
+    if (btn.classList.contains('busy')) return;
+    btn.classList.add('busy'); btn.innerHTML = ic('loader-circle', 'spin') + ' 检查中…';
+    try {
+      const u = await checkUpdate(true);
+      renderUpdateOut(u);
+      toast(u && u.none ? '仓库暂无发布版本' : '更新检查完成');
+    } catch (e) { toast(e.message, true); }
+    finally { btn.classList.remove('busy'); btn.innerHTML = ic('history') + ' 检查更新'; }
+  };
+  $('#fbIssue').onclick = () => {
+    try { window.open(issueUrl($('#fbDiag').checked), '_blank', 'noopener'); }
+    catch (e) { toast('浏览器拦截了新窗口，请允许弹窗后重试', true); }
+  };
+  $('#fbCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText(diagInfo()); toast('环境信息已复制（不含任何题目与作答数据）'); }
+    catch (_) { ecPrompt('请手动全选复制环境信息', diagInfo(), { multiline: true }); }
+  };
+  renderUpdateOut(DB.read('updateInfo', null));
+}
+/* 启动后延迟静默检查更新：每日至多一次；离线、失败、无新版一律不打扰 */
+setTimeout(() => {
+  try {
+    if (!navigator.onLine) return;
+    checkUpdate(false).then(u => {
+      if (u && $('#updOut')) renderUpdateOut(u);   /* 用户正停在关于页时就地刷新状态 */
+      if (u && verGreater(String(u.tag || '').replace(/^v/, ''), EC_VERSION))
+        toast('发现新版本 ' + u.tag + '，更新内容见 设置→关于', false,
+          { action: { label: '查看', fn: () => { SET_TAB = 'set-about'; switchView('settings'); renderSettings(); } }, dur: 8000 });
+    }).catch(() => {});
+  } catch (_) {}
+}, 5000);
+function cfgCardHtml(c){
+  const act=c.id===SETTINGS.activeId;
+  const keyMask=c.apiKey?esc('已填 ···'+c.apiKey.slice(-4)):'<span class="red">未填 Key</span>';
+  return `<div data-cfg="${esc(c.id)}" style="border:1px solid ${act?'var(--ok-line)':'var(--line)'};border-radius:10px;padding:12px 14px;margin-bottom:10px;${act?'background:var(--ok-weak)':''}">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <b>${esc(c.name)}</b>
+      ${act?'<span class="tag green">当前使用</span>':''}
+      ${(c.baseUrl===AI_PRESETS.zhipu.baseUrl||c.baseUrl===AI_PRESETS.deepseek.baseUrl)?'<span class="tag blue">预设</span>':''}
+      <span style="margin-left:auto"></span>
+      ${act?'':'<button class="btn sm primary" data-use="'+esc(c.id)+'">使用</button>'}
+      <button class="btn sm" data-edit="${esc(c.id)}">编辑</button>
+      <button class="btn sm" data-test="${esc(c.id)}">测试连接</button>
+      <button class="btn sm danger" data-del="${esc(c.id)}">删除</button>
+    </div>
+    <div class="small muted" style="margin-top:4px">${esc(c.baseUrl)} · 模型 ${esc(c.model||'默认')} · Key：${keyMask}</div>
+    <div data-testout style="margin-top:4px"></div>
+  </div>`;
+}
+function renderCfgForm(){
+  const box=$('#cfgForm'); box.dataset.open='1';
+  const c=(EDIT_CFG&&SETTINGS.configs.find(x=>x.id===EDIT_CFG))||{name:'',baseUrl:'',apiKey:'',model:''};
+  const isNew=!EDIT_CFG;
+  box.innerHTML=`<hr class="sep">
+    <h4>${isNew?'添加配置':'编辑配置'}</h4>
+    <div class="row">
+      <label class="field" style="min-width:200px"><b>快速预设</b>
+        <select id="fPreset"><option value="">— 选择预设自动填充 —</option>
+          <option value="zhipu">智谱 GLM（open.bigmodel.cn）</option>
+          <option value="deepseek">DeepSeek（api.deepseek.com）</option></select></label>
+    </div>
+    <div class="grid2">
+      <label class="field"><b>配置名称 *</b><input type="text" id="fName" value="${esc(c.name)}" placeholder="如：DeepSeek"></label>
+      <label class="field"><b>模型 *</b><input type="text" id="fModel" value="${esc(c.model)}" placeholder="如 deepseek-chat / glm-4.7"></label>
+    </div>
+    <label class="field"><b>Base URL *（OpenAI 兼容接口根地址）</b>
+      <input type="text" id="fBase" value="${esc(c.baseUrl)}" placeholder="https://api.deepseek.com"></label>
+    <label class="field"><b>API Key *</b><input type="password" id="fKey" value="${esc(c.apiKey)}" placeholder="sk-..." autocomplete="off"></label>
+    <div style="display:flex;gap:10px">
+      <button class="btn primary" id="fSave">${isNew?'添加':'保存'}</button>
+      <button class="btn" id="fCancel">取消</button>
+    </div>`;
+  $('#fPreset').onchange=e=>{
+    const p=AI_PRESETS[e.target.value]; if(!p)return;
+    $('#fName').value=p.name; $('#fBase').value=p.baseUrl; $('#fModel').value=p.model;
+  };
+  $('#fCancel').onclick=()=>{ EDIT_CFG=undefined; box.dataset.open=''; box.innerHTML=''; };
+  $('#fSave').onclick=()=>{
+    const name=$('#fName').value.trim(), base=$('#fBase').value.trim(),
+          key=$('#fKey').value.trim(), model=$('#fModel').value.trim();
+    if(!name||!base){ toast('名称和 Base URL 必填',true); return; }
+    if(!/^https?:\/\//.test(base)){ toast('Base URL 需以 http(s):// 开头',true); return; }
+    if(!model){ toast('模型必填（如 deepseek-chat / glm-4.7）',true); return; }
+    if(isNew){ const nc={id:uid(),name,baseUrl:base,apiKey:key,model};
+      SETTINGS.configs.push(nc); if(!SETTINGS.activeId&&key) SETTINGS.activeId=nc.id; }
+    else{ const t=SETTINGS.configs.find(x=>x.id===EDIT_CFG);
+      Object.assign(t,{name,baseUrl:base,apiKey:key,model}); }
+    saveSettings(); EDIT_CFG=undefined; renderSettings(); toast('已保存配置');
+  };
+}
+
+/* ================================================================
+ * 初始化
+ * ================================================================ */
+function renderAiChip(){
+  const c=activeConfig(); const chip=$('#aiChip');
+  if(c&&c.apiKey){ chip.className='ok'; $('#aiChipTx').textContent=c.name+' · '+(c.model||''); }
+  else{ chip.className=''; $('#aiChipTx').textContent=c?(c.name+' 未填 Key'):'未配置 AI'; }
+}
+$('#aiChip').onclick=()=>switchView('settings');
+$$('#nav a').forEach(a=>a.onclick=()=>switchView(a.dataset.v));
+$('#zoomIn').onclick=()=>stepZoom(1);
+$('#zoomOut').onclick=()=>stepZoom(-1);
+/* ---- 左侧边栏初始化与切换 ---- */
+(function initSidebar(){
+  const saved=(SETTINGS.display&&SETTINGS.display.sidebar)||'full';
+  setSidebar(innerWidth<900&&saved==='full'?'off':saved,false);
+  $('#sbToggle').onclick=()=>{ const next={full:'mini',mini:'full',off:'full'}[currentSidebar()]||'mini'; setSidebar(next,true); };
+  $('#sbHide').onclick=()=>setSidebar('off',true);
+  $('#sbHamb').onclick=()=>setSidebar('full',innerWidth>=900);
+  $('#sbBackdrop').onclick=()=>setSidebar('off',false);
+})();
+/* ---- 一次性数据迁移（旧数据修复） ---- */
+(function migrate(){
+  if(DB.read('mig2')) return;
+  let changed=0;
+  /* 1) 错题本：清掉从未答错(wc<=0)的误收记录 */
+  for(const [k,w] of Object.entries(WRONG)) if(!w||!w.wc||w.wc<=0){ delete WRONG[k]; changed++; }
+  /* 2) 题库文本规范化（去 Excel 换行/多余空格） */
+  for(const b of BANKS) for(const q of b.questions){
+    q.stem=normalizeTxt(q.stem); q.analysis=normalizeTxt(q.analysis);
+    if(q.opts) q.opts=q.opts.map(normalizeTxt);
+    if(q.line) q.line=normalizeTxt(q.line);
+  }
+  /* 3) 素材库补标签 */
+  saveMaterials(getMaterials().map(m=>({...m,
+    tags:m.tags||(String(m.src||'').includes('申论')?['申论']:[])})));
+  DB.write('banks',BANKS); DB.write('wrong',WRONG); DB.write('mig2',1);
+  if(changed) console.log('[迁移] 已清理错题本误收记录 '+changed+' 条');
+})();
+/* ---- 一次性迁移：按周数据 → 题目库（申论，一题多练模式） ---- */
+(function mig3(){
+  if(DB.read('mig3')) return;
+  const mv=(prefix, bankKey, build)=>{
+    const qs=getQs(bankKey);
+    for(const k of DB.keys()){
+      if(!k.startsWith(prefix)) continue;
+      const d=DB.read(k,null);
+      localStorage.removeItem('ecp:'+k);
+      if(d) build(qs,d,k.slice(prefix.length));
+    }
+    qs.sort((a,b)=>b.at-a.at);
+    saveQs(bankKey,qs);
+  };
+  mv('essay:','essayQs',(qs,d,w)=>{
+    if(!d.q) return;
+    qs.push({id:uid(),at:Date.now(),week:w,title:d.q.title||'申论大作文',hotTopic:d.q.hotTopic||'',
+      material:d.q.material||'',question:d.q.question||'',focus:d.q.focus||'',ref:d.q.ref||null,
+      unlockedRef:!!d.unlockedRef,
+      attempts:[{id:uid(),at:Date.now(),draft:d.draft||'',versions:d.versions||[],final:d.final||null,timerEnd:null,timerLeft:null}]});
+  });
+  DB.write('mig3',1);
+})();
+WEAK_CACHE=DB.read('weakCache',null);
+renderAiChip();
+applyZoom();
+applyTheme();
+mountResume().then(()=>{ renderMountStatus(); });
+(function(){
+  const h=(location.hash||'').replace('#','');
+  const first=$$('#nav a').find(a=>a.dataset.v===h)||$$('#nav a')[0];
+  switchView(first.dataset.v);
+})();
+window.addEventListener('hashchange',()=>{
+  const h=(location.hash||'').replace('#','');
+  const fn=ecRoute(h); if(!fn) return;
+  const target=document.getElementById('view-'+h);
+  /* switchView 自己会改 hash，随后触发到这里时目标视图已是当前视图：直接返回，同一视图不渲染两遍
+   * （点导航曾每次渲染两次）。真正要处理的是浏览器前进/后退与手改地址栏 */
+  if(target&&target.classList.contains('on')) return;
+  if(typeof ecFixedBarsRemove==='function') ecFixedBarsRemove();   /* 清 body 悬浮件，目标视图按需重建 */
+  window.scrollTo(0,0);   /* 与 switchView 同款：浏览器返回键切视图也回顶部 */
+  $$('#nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===h));
+  $$('.view').forEach(v=>v.classList.toggle('on',v.id==='view-'+h));
+  fn();
+});
+</script>
+</body>
+</html>

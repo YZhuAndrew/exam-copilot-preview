@@ -1,0 +1,150 @@
+<script>
+/* ================================================================
+ * 模块三C：试卷生成与打印（练习页「生成试卷」/ 错题本「打印错题卷」入口）
+ * 三种版式：试卷（只有题目）/ 答案（答案＋解析）/ 试卷＋答案（逐题带答案解析）。
+ * 导出 PDF 走浏览器「打印 → 另存为 PDF」，零依赖；版面固定浅色，预览即白纸、打印一致。
+ * 顶层只放纯函数与状态（无 DOM 访问），vm 可单测；入口在点击时才读视图控件。
+ * ================================================================ */
+let PAPER = null;          /* {list:[q], title, sub, from:'practice'|'wrong', redraw, createdAt} */
+let PAPER_MODE = 'paper';  /* paper=试卷 / ans=答案 / both=试卷＋答案（会话级，跨生成记忆） */
+const PAPER_CN = ['一', '二', '三', '四', '五'];
+
+/* 试卷分节：单选→多选→判断，节内从 1 连续编号；空题型不出节（vm 可测） */
+function paperSections(list){
+  const L = { single: '单项选择题', multi: '多项选择题', judge: '判断题' };
+  return ['single', 'multi', 'judge'].map(t => ({
+    type: t, label: L[t],
+    items: list.filter(q => q.type === t).map((q, i) => ({ q, n: i + 1 })),
+  })).filter(s => s.items.length);
+}
+/* 答案文本：判断题显示 正确/错误（兼容存成 A/B 的旧数据），选择类统一大写字母（vm 可测） */
+function paperAnsTxt(q){
+  const a = String(q.ans || '').trim();
+  if(q.type !== 'judge') return a.toUpperCase();   /* 选择类：A/B 映射只属于判断题，单选答案 B 原样保留 */
+  if(a === '正确' || a === '错误') return a;
+  if(a === 'A') return '正确';
+  if(a === 'B') return '错误';
+  return a;
+}
+/* 题干行：编号 + 题干（判断题按练习口径不追加括号，作答时在选项上圈画） */
+function paperStemHtml(it){
+  return `<div class="stem">${it.n}. ${esc(it.q.stem)}</div>`;
+}
+/* 选项行：判断题固定 A．正确 B．错误，选择类按原序带字母（试卷不用乱序权限，与答案字母一致） */
+function paperOptsHtml(q){
+  if(q.type === 'judge')
+    return '<div class="popts"><div class="popt">A．正确</div><div class="popt">B．错误</div></div>';
+  return `<div class="popts">${(q.opts || []).map((o, i) =>
+    `<div class="popt">${String.fromCharCode(65 + i)}．${esc(o)}</div>`).join('')}</div>`;
+}
+
+/* ---------------- 试卷页（预览 + 打印） ---------------- */
+function openPaper(list, opt){
+  PAPER = { list, title: opt.title, sub: opt.sub || '', from: opt.from || 'practice',
+    redraw: !!opt.redraw, createdAt: Date.now() };
+  switchView('paper');
+}
+
+function renderPaper(){
+  const v = $('#view-paper');
+  if(!PAPER){
+    v.innerHTML = `<div class="card"><div class="empty"><div class="em">${ic('file-text')}</div>
+      还没有待打印的试卷。<br><span class="small">到「客观题练习」点「生成试卷」，或在「错题本」点「打印错题卷」。</span></div>
+      <div style="margin-top:12px"><button class="btn primary" id="ppBack">${ic('chevron-left')} 返回</button></div></div>`;
+    $('#ppBack').onclick = () => switchView('practice');
+    return;
+  }
+  const modes = [['paper', '试卷', 'file-text'], ['ans', '答案', 'check'], ['both', '试卷＋答案', 'clipboard-list']];
+  v.innerHTML = `
+  <div class="paper-tb">
+    <button class="btn" id="ppBack">${ic('chevron-left')} 返回</button>
+    <div class="paper-tabs">${modes.map(([k, lb, icn]) =>
+      `<button class="btn sm${PAPER_MODE === k ? ' primary' : ''}" data-pmode="${k}">${ic(icn)} ${lb}</button>`).join('')}</div>
+    ${PAPER.redraw ? `<button class="btn sm" id="ppRedraw" title="按当前出题配置重新抽题（随机模式下会换一套题）">${ic('rotate-ccw')} 重新抽题</button>` : ''}
+    <span class="small muted">共 ${PAPER.list.length} 题</span>
+    <span style="flex:1"></span>
+    <button class="btn primary" id="ppPrint">${ic('printer')} 打印 / 导出 PDF</button>
+  </div>
+  <div class="small muted noprint" style="max-width:820px;margin:0 auto 10px">${ic('info')} 点「打印 / 导出 PDF」后，在浏览器打印对话框选「另存为 PDF」即得 PDF 文件；纸张建议 A4、边距「默认」、缩放「100%」。标题可直接点击修改。</div>
+  ${paperSheetHtml(PAPER_MODE)}`;
+  $$('[data-pmode]').forEach(b => b.onclick = () => { PAPER_MODE = b.dataset.pmode; renderPaper(); });
+  $('#ppBack').onclick = () => switchView(PAPER.from === 'wrong' ? 'wrong' : 'practice');
+  const rr = $('#ppRedraw'); if(rr) rr.onclick = paperFromPractice;
+  $('#ppPrint').onclick = () => window.print();
+  const ti = $('#paperTitleIn'); if (ti) ti.oninput = () => { PAPER.title = ti.value; };   /* 标题框此前没绑事件：改完切到答案卷版式就丢 */
+}
+
+/* ---------------- 排版（vm 可测）：mode 三版式共用一个表头 ---------------- */
+function paperSheetHtml(mode){
+  if(!PAPER) return '';
+  const secs = paperSections(PAPER.list);
+  const isAns = mode === 'ans';
+  const head = `<div class="paper-head">
+    <input class="paper-tt-in" id="paperTitleIn" value="${esc(PAPER.title)}" aria-label="试卷标题（可修改）">
+    <div class="paper-meta">${esc(PAPER.sub ? PAPER.sub + '　·　' : '')}共 ${PAPER.list.length} 题${isAns ? '　·　答案卷' : ''}</div>
+    ${isAns ? '' : '<div class="paper-nameline">姓名：＿＿＿＿＿＿　　得分：＿＿＿＿＿＿</div>'}
+  </div>`;
+  let body = '';
+  if(isAns){
+    body = secs.map((s, si) => {
+      const quick = s.items.map(it => `${it.n}. ${esc(paperAnsTxt(it.q))}`).join('　');
+      const withAna = s.items.filter(it => it.q.analysis);
+      const anaHtml = withAna.length ? `<div class="sub" style="margin:8px 0 4px">解析</div>` + withAna.map(it =>
+        `<div class="pans-line"><b>${it.n}.</b> ${esc(paperAnsTxt(it.q))}`
+        + (PAPER.from === 'wrong' && it.q.__wc ? ` <span class="muted">（错 ${it.q.__wc} 次）</span>` : '')
+        + `<div class="pana">${esc(it.q.analysis)}</div></div>`).join('') : '';
+      return `<div class="psec"><div class="psec-tt">${PAPER_CN[si]}、${s.label}（共 ${s.items.length} 题）</div>
+        <div class="pans-quick">${quick}</div>${anaHtml}</div>`;
+    }).join('');
+  } else {
+    body = secs.map((s, si) => `<div class="psec"><div class="psec-tt">${PAPER_CN[si]}、${s.label}（共 ${s.items.length} 题）</div>`
+      + s.items.map(it => {
+        const both = mode === 'both'
+          ? `<div class="pans-inline">【答案】${esc(paperAnsTxt(it.q))}${it.q.analysis ? `　【解析】${esc(it.q.analysis)}` : ''}</div>` : '';
+        return `<div class="pq">${paperStemHtml(it)}${paperOptsHtml(it.q)}${both}</div>`;
+      }).join('') + '</div>').join('');
+  }
+  return `<div class="paper-sheet">${head}${body}
+    <div class="paper-foot">生成于 ${fmtT(PAPER.createdAt)}</div></div>`;
+}
+
+/* ---------------- 入口一：练习页（完全复用出题筛选/模式/题量，随机默认乱序） ---------------- */
+function paperFromPractice(){
+  if(!BANKS.some(bankOn)){ toast('没有启用的题库，先到「题库管理」导入', true); return; }
+  const mode = $('#pMode') ? $('#pMode').value : 'rand';
+  const filt = $('#pFilt') ? $('#pFilt').value : '';
+  const diff = $('#pDiff') ? $('#pDiff').value : '';
+  let count = $('#pCount') ? $('#pCount').value : '20'; count = count === 'all' ? 1e9 : +count;
+  const pool = pracFiltPool(poolOfFilters(diff), filt);
+  let list;
+  if(filt === 'due'){ list = pool.slice().sort((a, b) => ((WRONG[a.uid].fsrs || {}).due || 0) - ((WRONG[b.uid].fsrs || {}).due || 0)).slice(0, count); }
+  else if(mode === 'seq'){ list = pool.slice(0, count); }
+  else if(mode === 'wrong-first'){
+    const w = shuffle(pool.filter(q => { const x = WRONG[q.uid]; return x && !x.grad; })), o = shuffle(pool.filter(q => !WRONG[q.uid]));
+    list = w.concat(o).slice(0, count);
+  }
+  else list = shuffle(pool).slice(0, count);
+  if(!list.length){
+    toast(filt === 'due' ? '今日没有到期的错题' : filt === 'wrong' ? '没有符合条件的错题'
+      : filt === 'fav' ? '收藏夹里没有符合条件的题目' : filt === 'new' ? '该筛选条件下已全部练习过，没有未练习的题目'
+      : '该筛选条件下没有题目', true);
+    return;
+  }
+  openPaper(list, { title: filt === 'due' ? '到期错题重测卷' : '客观题测试卷', sub: pracLabel(diff, filt), from: 'practice', redraw: true });
+}
+
+/* ---------------- 入口二：错题本（勾选优先，否则当前筛选+当前视图全部；到期早的排前） ---------------- */
+function paperFromWrong(){
+  /* 跟随当前视图：复习中只出未毕业的，已掌握只出毕业的（与列表口径一致，重测卷不混毕业题） */
+  let entries = wrongFiltered().filter(x => WRONG_VIEW === 'grad' ? x.grad : !x.grad);
+  if(WSELQ.size) entries = entries.filter(x => WSELQ.has(x.qid));
+  if(!entries.length){ toast(WSELQ.size ? '勾选的题目已不在当前错题列表' : '当前筛选条件下没有错题', true); return; }
+  entries = entries.slice().sort((a, b) => ((a.fsrs || {}).due || 0) - ((b.fsrs || {}).due || 0));
+  const list = entries.map(x => Object.assign(x.q, { __wc: x.wc }));   /* findQ 返回副本，可安全带上错误次数 */
+  const TN = { single: '单选', multi: '多选', judge: '判断' };
+  const sub = [WSEL.bank || '全部题库', WSEL.line, WSEL.type ? TN[WSEL.type] : '', WRONG_VIEW === 'grad' ? '已掌握' : '复习中']
+    .filter(Boolean).join(' · ')
+    + (WSELQ.size ? ` · 勾选 ${list.length} 题` : '');
+  openPaper(list, { title: '错题重测卷', sub, from: 'wrong', redraw: false });
+}
+</script>

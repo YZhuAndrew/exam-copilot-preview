@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">备考 Copilot Preview</title>
+  <desc id="hero-desc">单文件零依赖 AI 备考工作台：刷题、FSRS 错题本、模拟考、写作、统计，数据全在本机。右侧为客观题作答的迷你示意。</desc>
+
+  <defs>
+    <clipPath id="hero-clip"><rect width="1200" height="360" rx="26"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#hero-clip)">
+    <rect width="1200" height="360" rx="26" fill="#16324f"/>
+    <!-- 项目 logo 的 3/4 圆弧，放大为背景氛围 -->
+    <path d="M1276 296A170 170 0 1 1 1106 126" stroke="#ffffff" stroke-opacity="0.07" stroke-width="30" stroke-linecap="round" fill="none"/>
+    <path d="M1290 60A150 150 0 0 0 1146 14" stroke="#ffffff" stroke-opacity="0.05" stroke-width="18" stroke-linecap="round" fill="none"/>
+
+    <!-- 左：标题块 -->
+    <g id="title-block" transform="translate(64 0)">
+      <text x="0" y="86" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" letter-spacing="3" fill="#8fa3b5">SINGLE-FILE · ZERO-DEPENDENCY · LOCAL-FIRST</text>
+      <text x="0" y="166" font-family="'Songti SC', Georgia, serif" font-weight="700" font-size="62" fill="#f6f7f9">备考 Copilot</text>
+      <rect x="520" y="128" width="150" height="42" rx="21" fill="#D98A4E"/>
+      <text x="595" y="156" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="21" font-weight="700" fill="#16324f">PREVIEW</text>
+      <text x="0" y="218" font-family="'PingFang SC', 'Segoe UI', sans-serif" font-size="26" fill="#dce6ef">一个 HTML 文件，就是一整套 AI 备考工作台</text>
+      <text x="0" y="254" font-family="'PingFang SC', 'Segoe UI', sans-serif" font-size="20" fill="#8fa3b5">刷题 · FSRS 错题本 · 模拟考 · 写作 · 素材库 · 统计</text>
+      <line x1="0" y1="292" x2="640" y2="292" stroke="#2b4a68" stroke-width="1.5"/>
+      <text x="0" y="326" font-family="ui-monospace, Menlo, monospace" font-size="17" fill="#8fa3b5">v0.1.0 · MIT License · 题目与作答数据全部保存在本机</text>
+    </g>
+
+    <!-- 右：客观题作答迷你卡（项目原生材料示意） -->
+    <g id="question-card" transform="translate(742 74) rotate(-2)">
+      <rect x="6" y="10" width="352" height="236" rx="16" fill="#0e2236" opacity="0.55"/>
+      <rect width="352" height="236" rx="16" fill="#ffffff" stroke="#e5e9ef"/>
+      <rect x="22" y="22" width="66" height="30" rx="15" fill="#ecfdf5"/>
+      <text x="55" y="43" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="18" fill="#15803d">判断题</text>
+      <rect x="98" y="22" width="140" height="30" rx="15" fill="#f1f3f6"/>
+      <text x="168" y="43" text-anchor="middle" font-family="'PingFang SC', sans-serif" font-size="18" fill="#5b6b7a">演示 · 税法入门</text>
+      <text x="22" y="92" font-family="'PingFang SC', sans-serif" font-size="20" fill="#1b2836">个人所得税以所得人为纳税义务人。</text>
+      <rect x="22" y="112" width="308" height="46" rx="12" fill="#ecfdf5" stroke="#15803d" stroke-opacity="0.5"/>
+      <circle cx="46" cy="135" r="11" fill="#15803d"/>
+      <path d="M41 135l4 4 6-7" stroke="#ffffff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="68" y="142" font-family="'PingFang SC', sans-serif" font-size="19" fill="#15803d">正确 · 回答正确</text>
+      <rect x="22" y="168" width="308" height="46" rx="12" fill="#ffffff" stroke="#e5e9ef"/>
+      <circle cx="46" cy="191" r="11" fill="none" stroke="#c3ccd6" stroke-width="1.8"/>
+      <text x="68" y="198" font-family="'PingFang SC', sans-serif" font-size="19" fill="#42525f">错误</text>
+      <text x="308" y="198" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="16" fill="#9aa7b4">键 B / 2</text>
+    </g>
+
+    <!-- 纸飞机（项目 logo 母题），从卡片右上角上方飞过 -->
+    <g id="paper-plane" transform="translate(1042 34) rotate(14) scale(1.3)">
+      <path d="M82 38L46 54L57 63L66 74L82 38Z" fill="#D98A4E" stroke="#D98A4E" stroke-width="2" stroke-linejoin="round"/>
+    </g>
+    <path d="M940 108C978 82 1014 62 1044 56" stroke="#D98A4E" stroke-opacity="0.55" stroke-width="2.4" stroke-dasharray="7 8" fill="none" stroke-linecap="round"/>
+  </g>
+</svg>
