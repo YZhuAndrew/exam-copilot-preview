@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>备考 Copilot — 只属于你的考试搭子 · 观溳AI·制作·分享</title>
+<title>备考 Copilot — 只属于你的考试搭子 · 观溳出品</title>
 <meta name="description" content="把笔试刷题、模拟考试、申论写作、面试与竞岗演练收进同一个 HTML 文件：免安装、无需联网，电脑与手机浏览器打开即用；错题按 FSRS 记忆曲线自动排期，AI 出题、评分与答疑全部可选配。">
 <meta name="theme-color" content="#f5f4f0">
 <style>
@@ -430,6 +430,19 @@ svg{flex:none}
   .film-play i{width:58px;height:58px}
 }
 
+/* ===== Support pills ===== */
+#support .pill{
+  display:inline-flex;align-items:center;gap:8px;
+  padding:11px 20px;border-radius:var(--radius-control);
+  border:1px solid var(--rule);background:var(--card);
+  font-size:14.5px;font-weight:600;letter-spacing:.02em;color:var(--ink);
+  text-decoration:none;
+  transition:background var(--dur) var(--ease),border-color var(--dur) var(--ease),color var(--dur) var(--ease),transform var(--dur) var(--ease);
+}
+#support .pill:hover{border-color:var(--navy);color:var(--navy);transform:translateY(-2px)}
+#support .pill.pill-primary{background:var(--navy);border-color:var(--navy);color:#fff}
+#support .pill.pill-primary:hover{background:var(--navy-deep);border-color:var(--navy-deep);color:#fff}
+
 /* ===== Finale contact（二维码＋观溳AI更多作品） ===== */
 .finale-contact{display:flex;align-items:stretch;justify-content:center;gap:16px;flex-wrap:wrap}
 .sib-col{display:flex;flex-direction:column;gap:10px;justify-content:center;text-align:left}
@@ -482,7 +495,7 @@ svg{flex:none}
     <a class="brand-link" href="#top" aria-label="备考 Copilot 首页">
       <svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><path d="M90 60A30 30 0 1 1 60 30" stroke="currentColor" stroke-width="12" stroke-linecap="round" fill="none"/><path d="M82 38L46 54L57 63L66 74L82 38Z" fill="#D98A4E" stroke="#D98A4E" stroke-width="2" stroke-linejoin="round"/></svg>
       <b>备考 Copilot</b>
-      <span class="brand-zh"><svg class="gw-mark" viewBox="43 62 108 96" aria-hidden="true"><g fill="none" stroke-linecap="round" stroke-linejoin="round" transform="translate(-103, 9)"><path d="M 194 64 L 176 64 C 160 64, 156 68, 156 84 L 156 102" stroke="#1E354D" stroke-width="7.5"/><path d="M 244 112 L 244 122 C 244 136, 238 140, 222 140 L 194 140" stroke="#1E354D" stroke-width="7.5"/><path d="M 154 124 C 168 114, 182 126, 198 116 C 216 104, 246 94, 246 78 C 246 62, 218 62, 214 78 C 211 88, 224 92, 230 85" stroke="#D98A4E" stroke-width="7"/></g></svg>观溳AI·制作·分享</span>
+      <span class="brand-zh"><svg class="gw-mark" viewBox="43 62 108 96" aria-hidden="true"><g fill="none" stroke-linecap="round" stroke-linejoin="round" transform="translate(-103, 9)"><path d="M 194 64 L 176 64 C 160 64, 156 68, 156 84 L 156 102" stroke="#1E354D" stroke-width="7.5"/><path d="M 244 112 L 244 122 C 244 136, 238 140, 222 140 L 194 140" stroke="#1E354D" stroke-width="7.5"/><path d="M 154 124 C 168 114, 182 126, 198 116 C 216 104, 246 94, 246 78 C 246 62, 218 62, 214 78 C 211 88, 224 92, 230 85" stroke="#D98A4E" stroke-width="7"/></g></svg>观溳出品</span>
     </a>
     <div class="nav-right">
       <nav class="nav-links" aria-label="主导航">
@@ -505,7 +518,7 @@ svg{flex:none}
   <section class="sky">
     <div class="wrap opening">
       <div class="intro">
-        <span class="edition"><i></i>观溳AI·制作·分享<span>单文件备考工具</span></span>
+        <span class="edition"><i></i>观溳出品<span>单文件备考工具</span></span>
         <h1>备考这件事，<br><em>交给一个搭子。</em></h1>
         <p class="lead">把客观题刷题、模拟考试、申论写作、面试与竞岗演练，收进同一个 HTML 文件——免安装、无需联网，电脑与手机浏览器打开即用；错题按记忆曲线自动排期，AI 出题、评分与答疑全部可选配。</p>
         <div class="actions">
@@ -595,7 +608,7 @@ svg{flex:none}
       </a>
       <p class="film-credit">
         <svg class="gw-mark" viewBox="43 62 108 96" aria-hidden="true"><g fill="none" stroke-linecap="round" stroke-linejoin="round" transform="translate(-103, 9)"><path d="M 194 64 L 176 64 C 160 64, 156 68, 156 84 L 156 102" stroke="#1E354D" stroke-width="7.5"/><path d="M 244 112 L 244 122 C 244 136, 238 140, 222 140 L 194 140" stroke="#1E354D" stroke-width="7.5"/><path d="M 154 124 C 168 114, 182 126, 198 116 C 216 104, 246 94, 246 78 C 246 62, 218 62, 214 78 C 211 88, 224 92, 230 85" stroke="#D98A4E" stroke-width="7"/></g></svg>
-        <span>观溳AI·制作·分享</span><span class="sep">·</span><span>配乐由 YuE 生成（CC BY-NC 4.0）</span>
+        <span>观溳出品</span><span class="sep">·</span><span>配乐由 YuE 生成（CC BY-NC 4.0）</span>
       </p>
     </div>
   </section>
@@ -776,7 +789,7 @@ svg{flex:none}
           <p>国产设备、隔离内网与 iPhone 主屏 PWA 都能直接打开。</p>
         </div>
         <div class="craft-item rv">
-          <span class="craft-badge">观溳AI·制作·分享 · 免费使用</span>
+          <span class="craft-badge">观溳出品 · 免费使用</span>
           <h3>自研个人作品</h3>
           <p>为体制内备考场景打磨，随文档与开源题库一并分享。</p>
         </div>
@@ -789,11 +802,13 @@ svg{flex:none}
     <h2 class="rv">更新与反馈</h2>
     <p class="lead rv">应用内「设置 → 关于」可一键检查更新——每日静默一次、仅访问 GitHub、不上传任何数据；发现新版本后下载替换 HTML 文件即完成更新，本机数据不受影响。遇到问题或有想法，欢迎通过下面的渠道告诉我们。</p>
     <div class="rv" style="display:flex;gap:14px;flex-wrap:wrap;justify-content:center;margin-top:24px">
-      <a class="pill" href="https://github.com/YZhuAndrew/exam-copilot-preview/releases/latest/download/exam-copilot-preview.html" target="_blank" rel="noopener">下载最新版</a>
+      <a class="pill pill-primary" href="https://exam.yzhu.host/download/exam-copilot-preview.html" download="exam-copilot-preview.html">下载到本机</a>
+      <a class="pill" href="https://exam.yzhu.host/download/exam-copilot-preview.html" target="_blank" rel="noopener">在线打开 · 免安装</a>
+      <a class="pill" href="https://github.com/YZhuAndrew/exam-copilot-preview/releases/latest/download/exam-copilot-preview.html" target="_blank" rel="noopener">GitHub Release · 备用</a>
       <a class="pill" href="https://github.com/YZhuAndrew/exam-copilot-preview/issues/new" target="_blank" rel="noopener">GitHub Issue 反馈</a>
       <a class="pill" href="#finale">微信公众号「观溳」</a>
     </div>
-    <p class="rv" style="text-align:center;font-size:13px;color:var(--ink-muted);margin-top:16px">没有 GitHub 账号？关注公众号「观溳」直接发送消息即可。反馈前建议在应用内「设置 → 关于 → 复制环境信息」——只含版本与用量，不含任何题目与作答数据。</p>
+    <p class="rv" style="text-align:center;font-size:13px;color:var(--ink-muted);margin-top:16px">「下载到本机」与「在线打开」都走本站域名，国内无需访问 GitHub：下载后双击即用，在线打开则始终是最新版。没有 GitHub 账号？关注公众号「观溳」直接发送消息即可。反馈前建议在应用内「设置 → 关于 → 复制环境信息」——只含版本与用量，不含任何题目与作答数据。</p>
   </section>
 
   <!-- data-od-id: finale -->
@@ -846,9 +861,9 @@ svg{flex:none}
       <a class="brand-link" href="#top">
         <svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><path d="M90 60A30 30 0 1 1 60 30" stroke="currentColor" stroke-width="12" stroke-linecap="round" fill="none"/><path d="M82 38L46 54L57 63L66 74L82 38Z" fill="#D98A4E" stroke="#D98A4E" stroke-width="2" stroke-linejoin="round"/></svg>
         <b>备考 Copilot</b>
-        <span class="brand-zh">观溳AI·制作·分享</span>
+        <span class="brand-zh">观溳出品</span>
       </a>
-      <svg class="gw-logo" viewBox="0 0 400 220" role="img" aria-label="观溳AI·制作·分享"><g fill="none" stroke-linecap="round" stroke-linejoin="round" transform="translate(-103, 9)"><path d="M 194 64 L 176 64 C 160 64, 156 68, 156 84 L 156 102" stroke="#1E354D" stroke-width="7.5"/><path d="M 244 112 L 244 122 C 244 136, 238 140, 222 140 L 194 140" stroke="#1E354D" stroke-width="7.5"/><path d="M 154 124 C 168 114, 182 126, 198 116 C 216 104, 246 94, 246 78 C 246 62, 218 62, 214 78 C 211 88, 224 92, 230 85" stroke="#D98A4E" stroke-width="7"/></g><text x="187" y="116" font-family="PingFang SC,Noto Serif SC,Songti SC,Microsoft YaHei,sans-serif" font-size="54" font-weight="600" letter-spacing="18" fill="#1E354D">观溳</text><path d="M 228 134 Q 250 142 272 134" fill="none" stroke="#D98A4E" stroke-width="2.5" stroke-linecap="round"/><text x="187" y="168" font-family="PingFang SC,Helvetica Neue,Microsoft YaHei,sans-serif" font-size="15" font-weight="400" letter-spacing="6" fill="#7A8694">一起探索更多可能</text></svg>
+      <svg class="gw-logo" viewBox="0 0 400 220" role="img" aria-label="观溳出品"><g fill="none" stroke-linecap="round" stroke-linejoin="round" transform="translate(-103, 9)"><path d="M 194 64 L 176 64 C 160 64, 156 68, 156 84 L 156 102" stroke="#1E354D" stroke-width="7.5"/><path d="M 244 112 L 244 122 C 244 136, 238 140, 222 140 L 194 140" stroke="#1E354D" stroke-width="7.5"/><path d="M 154 124 C 168 114, 182 126, 198 116 C 216 104, 246 94, 246 78 C 246 62, 218 62, 214 78 C 211 88, 224 92, 230 85" stroke="#D98A4E" stroke-width="7"/></g><text x="187" y="116" font-family="PingFang SC,Noto Serif SC,Songti SC,Microsoft YaHei,sans-serif" font-size="54" font-weight="600" letter-spacing="18" fill="#1E354D">观溳</text><path d="M 228 134 Q 250 142 272 134" fill="none" stroke="#D98A4E" stroke-width="2.5" stroke-linecap="round"/><text x="187" y="168" font-family="PingFang SC,Helvetica Neue,Microsoft YaHei,sans-serif" font-size="15" font-weight="400" letter-spacing="6" fill="#7A8694">一起探索更多可能</text></svg>
       <p class="footer-tagline">只属于你的考试搭子。</p>
       <p class="footer-note">单文件 · 零依赖 · 数据本机 · AI 可选配</p>
     </div>
