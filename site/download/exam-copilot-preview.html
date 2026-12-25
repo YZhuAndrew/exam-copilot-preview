@@ -1092,7 +1092,7 @@ const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 /* 应用版本：与 GitHub Release tag（去掉 v 前缀）保持一致；设置→关于「检查更新」据此比较。
  * 发版流程：改这里 → python3 build.py → gh release create vX.Y.Z exam-copilot-preview.html */
-const EC_VERSION = '0.1.0';
+const EC_VERSION = '0.1.1';
 /* Lucide 图标（内联 SVG，symbol 定义见 body 顶部雪碧图；改图标先核对 symbol id） */
 const ic = (n,c) => '<svg class="i'+(c?' '+c:'')+'" aria-hidden="true"><use href="#ic-'+n+'"/></svg>';
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -7588,6 +7588,56 @@ window.addEventListener('hashchange',()=>{
   $$('.view').forEach(v=>v.classList.toggle('on',v.id==='view-'+h));
   fn();
 });
+</script>
+<script>
+/* 在线体验提示：仅当应用从官网 /download/ 路径打开时出现（下载到本机的用户看不到）。
+ * 数据不保留的口径与「设置→关于」免责声明一致；关闭状态记在 ecp:trialNote，不再重复打扰。 */
+(function(){
+  "use strict";
+  try{
+    if(location.hostname!=='exam.yzhu.host') return;
+    if(location.pathname.indexOf('/download/')!==0) return;
+    if(localStorage.getItem('ecp:trialNote')==='1') return;
+    var bar=document.createElement('div');
+    bar.id='trialNote';
+    bar.setAttribute('role','dialog');
+    bar.setAttribute('aria-label','在线体验提示');
+    bar.innerHTML=
+      '<div class="tn-body">'+
+        '<b>在线体验模式</b>'+
+        '<p>当前为演示环境：练习数据只保存在本浏览器，清缓存或换设备即丢失。长期使用请把文件下载到本机，双击离线打开。</p>'+
+      '</div>'+
+      '<div class="tn-act">'+
+        '<a class="tn-dl" href="https://exam.yzhu.host/download/exam-copilot-preview.html" download="exam-copilot-preview.html">下载到本机</a>'+
+        '<button class="tn-ok" type="button">知道了</button>'+
+      '</div>';
+    var css=document.createElement('style');
+    css.textContent=
+      '#trialNote{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:900;'+
+      'max-width:min(92vw,620px);display:flex;gap:14px;align-items:center;'+
+      'background:#f7f4ed;border:1px solid #d8d2c4;border-radius:14px;'+
+      'padding:14px 16px;box-shadow:0 18px 44px -18px rgba(27,40,54,.45);'+
+      'font-size:13px;line-height:1.7;color:#1b2836;text-align:left}'+
+      '#trialNote .tn-body{flex:1;min-width:0}'+
+      '#trialNote b{display:block;font-size:13.5px;margin-bottom:2px;color:#1e4e79}'+
+      '#trialNote p{margin:0}'+
+      '#trialNote .tn-act{display:flex;flex-direction:column;gap:8px;flex:none}'+
+      '#trialNote .tn-dl{display:block;text-align:center;padding:7px 14px;border-radius:9px;'+
+      'background:#1e4e79;color:#fff;font-weight:600;font-size:12.5px;text-decoration:none}'+
+      '#trialNote .tn-dl:hover{background:#163a5c}'+
+      '#trialNote .tn-ok{padding:6px 14px;border-radius:9px;border:1px solid #cdcfc9;'+
+      'background:transparent;color:#42525f;font-size:12.5px;cursor:pointer}'+
+      '#trialNote .tn-ok:hover{border-color:#1e4e79;color:#1e4e79}'+
+      '@media (max-width:560px){#trialNote{flex-direction:column;gap:10px}#trialNote .tn-act{flex-direction:row}'+
+      '#trialNote .tn-act .tn-dl,#trialNote .tn-act .tn-ok{flex:1;text-align:center}}';
+    document.head.appendChild(css);
+    document.body.appendChild(bar);
+    bar.querySelector('.tn-ok').addEventListener('click',function(){
+      try{localStorage.setItem('ecp:trialNote','1');}catch(e){}
+      bar.remove();
+    });
+  }catch(e){}
+})();
 </script>
 </body>
 </html>
