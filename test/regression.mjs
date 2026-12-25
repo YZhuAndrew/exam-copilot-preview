@@ -46,13 +46,15 @@ console.log('4 演示与默认内容灌入：首灌 / 幂等 / 升级补装 / �
 {
   const script = grab(html, /\/\* ===== 演示与默认内容灌入[\s\S]*?<\/script>/).replace(/^<script>\n?/, '').replace(/\n?<\/script>$/, '');
   ok(!!script, '灌入脚本可从产物提取');
-  const makeStore = (over) => {
+  const makeStore = (over, failAfter) => {
     const map = new Map(Object.entries(over || {}));
-    return { getItem: k => (map.has(k) ? map.get(k) : null), setItem: (k, v) => { if (map.get('.__throw__')) throw new Error('QuotaExceeded'); map.set(k, String(v)); },
+    let writes = 0;
+    return { getItem: k => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => { if (map.get('.__throw__') || (failAfter && ++writes > failAfter)) throw Object.assign(new Error('QuotaExceeded'), { name: 'QuotaExceededError' }); map.set(k, String(v)); },
       removeItem: k => map.delete(k), get length() { return map.size; }, key: i => [...map.keys()][i] ?? null };
   };
-  const run = (over) => {
-    const store = makeStore(over);
+  const run = (over, failAfter) => {
+    const store = makeStore(over, failAfter);
     const alerts = [];
     const ctx = { window: { __EC_DEMO_BANKS__: [{ id: 'bk:demo1', name: '演示库', questions: [{ uid: 'demo1:1:1' }] }],
       __EC_DEMO_ESSAY__: [{ id: 'demo-essay-1', title: '演示写作' }],
@@ -64,7 +66,7 @@ console.log('4 演示与默认内容灌入：首灌 / 幂等 / 升级补装 / �
     vm.runInContext(script, ctx);
     return { store, alerts };
   };
-  const demoVer = 'demo-2', cpaVer = 'cpa-1';   /* 版本标记存的是裸字符串，非 JSON */
+  const demoVer = 'demo-2', cpaVer = 'cpa-2';   /* 版本标记存的是裸字符串，非 JSON */
   /* 全新用户：演示 2 库先写、CPA 6 库追加 → 8 库 344 题；mockPapers 留给应用首灌（演示＋CPA 卷） */
   const r1 = run();
   const banks1 = JSON.parse(r1.store.getItem('ecp:banks'));
@@ -89,9 +91,21 @@ console.log('4 演示与默认内容灌入：首灌 / 幂等 / 升级补装 / �
   const b4 = JSON.parse(r4.store.getItem('ecp:banks'));
   ok(b4.length === 6 && b4[0].id === 'bk:cpa-acc' && !b4.some(x => x.id === 'user'),
     '查重追加：已有 bk:cpa-acc / 同名库时跳过该项，只补其余 5 库');
+  /* 配额中途耗尽：逐库写入装进 2 个 CPA 库后失败 → 告警、标记不落、自有数据完好；
+   * 「重新打开」（同 store 重跑）自动续装剩余 4 库与 6 卷并落标记 —— v0.1.3 整包写+失败落标记两大缺陷回归 */
+  const mid = run({ 'ecp:banks': ownBanks, 'ecp:mockPapers': ownPapers, 'ecp:demoVer': demoVer }, 2);
+  const bm = JSON.parse(mid.store.getItem('ecp:banks')), pm = JSON.parse(mid.store.getItem('ecp:mockPapers'));
+  ok(bm.length === 3 && bm[0].id === 'user' && bm.slice(1).every(x => x.id.startsWith('bk:cpa-'))
+     && pm.length === 1 && pm[0].id === 'my-paper' && mid.store.getItem('ecp:cpaVer') === null
+     && mid.alerts.some(a => a.includes('只装进了一部分')),
+    '配额中断：部分装入（自有+2 库）、标记不落、告警给出重试出路');
+  const resume = run({ 'ecp:banks': mid.store.getItem('ecp:banks'), 'ecp:mockPapers': mid.store.getItem('ecp:mockPapers'), 'ecp:demoVer': demoVer });
+  const br = JSON.parse(resume.store.getItem('ecp:banks')), pr = JSON.parse(resume.store.getItem('ecp:mockPapers'));
+  ok(br.length === 7 && br[0].id === 'user' && pr.length === 7 && pr[0].id === 'my-paper'
+     && resume.store.getItem('ecp:cpaVer') === cpaVer,
+    '续装：重新打开自动补齐剩余 4 库 6 卷并落标记，无重复');
   const r5 = run({ '.__throw__': 1 });
-  ok(r5.alerts.some(a => a.includes('演示题库写入失败')) || r5.alerts.some(a => a.includes('CPA 题库写入失败')),
-    '写失败：弹告警不中断');
+  ok(r5.alerts.some(a => a.includes('只装进了一部分') || a.includes('灌入异常')), '完全禁用存储：弹告警不中断');
 }
 
 console.log('4b CPA 默认题库与模拟卷：注入完整 / 免责口径 / 应用首灌合并');
@@ -102,7 +116,7 @@ console.log('4b CPA 默认题库与模拟卷：注入完整 / 免责口径 / 应
   const missing = [...CPA_IDS, ...CPA_TITLES].filter(s => !html.includes(s));
   ok(!missing.length, '产物注入六个 CPA 题库 id 与六张主观卷标题' + (missing.length ? '，缺：' + missing.join('、') : ''));
   ok(html.includes('window.__EC_CPA_BANKS__=[') && html.includes('window.__EC_CPA_PAPERS__=[')
-     && html.includes("localStorage.getItem(P+'cpaVer')!=='cpa-1'"),
+     && html.includes("localStorage.getItem(P+'cpaVer')!=='cpa-2'"),
     '灌入脚本注入 CPA 库 / 卷变量，cpaVer=cpa-1 升级补装标记就位');
   ok(part('p07-stats-settings.html').includes('从互联网公开渠道获取的开源题库整理而成')
      && part('p01-head.html').includes('默认题库来自互联网公开渠道获取的开源题库'),

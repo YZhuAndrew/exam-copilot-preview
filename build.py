@@ -28,11 +28,13 @@ OUT = os.path.join(ROOT, 'exam-copilot-preview.html')
 DEMO_PATH = os.path.join(ROOT, 'demo', 'demo-content.json')
 CPA_PATH = os.path.join(ROOT, 'demo', 'cpa-content.json')
 DEMO_VER = 'demo-2'
-CPA_VER = 'cpa-1'
+# CPA_VER 升编号即触发重试：v0.1.3(cpa-1) 写失败后标记已落盘的用户，靠 cpa-2 重新补装救回
+CPA_VER = 'cpa-2'
 DENY = ('面试', '竞岗', '演讲', 'renderInterview', 'renderSpeech', '横税', '上饶', '强基培训')
 
 INJECT = """<script>
-/* ===== 演示与默认内容灌入（build.py 生成，勿手改）：存储前缀 ecp:，只补空缺 / 查重追加，绝不覆盖已有数据 ===== */
+/* ===== 演示与默认内容灌入（build.py 生成，勿手改）：存储前缀 ecp:，只补空缺 / 查重追加，绝不覆盖已有数据。
+ * 关键口径：逐项写入（能装几项装几项）、写入失败绝不落版本标记——下次打开自动重试续装 ===== */
 window.__EC_DEMO_BANKS__=__DEMO_BANKS__;
 window.__EC_DEMO_ESSAY__=__ESSAY__;
 window.__EC_CPA_BANKS__=__CPA_BANKS__;
@@ -40,35 +42,37 @@ window.__EC_CPA_PAPERS__=__CPA_PAPERS__;
 (function(){
   var P='ecp:';
   function arr(k){ try{ var v=JSON.parse(localStorage.getItem(k)||'null'); return Array.isArray(v)?v:null; }catch(e){ return null; } }
-  try{
-    /* 演示内容：demoVer 驱动，只补空缺 */
-    if(localStorage.getItem(P+'demoVer')!=='%DEMO_VER%'){
-      var b=arr(P+'banks');
-      if((!b||!b.length)&&window.__EC_DEMO_BANKS__&&window.__EC_DEMO_BANKS__.length){
-        try{ localStorage.setItem(P+'banks', JSON.stringify(window.__EC_DEMO_BANKS__)); }
-        catch(e){ alert('演示题库写入失败：浏览器未允许本地存储（常见于无痕模式或隐私设置）。\\n请改用普通窗口打开本文件。'); }
-      }
-      var s=arr(P+'essayQs');
-      if((!s||!s.length)&&window.__EC_DEMO_ESSAY__&&window.__EC_DEMO_ESSAY__.length){
-        try{ localStorage.setItem(P+'essayQs', JSON.stringify(window.__EC_DEMO_ESSAY__)); }catch(e){}
-      }
-      localStorage.setItem(P+'demoVer','%DEMO_VER%');
+  /* 逐项查重追加（nameOf 给出时库按 id 与名称双查重）：每装一项立即落盘，返回剩余未装数量 */
+  function mergeIn(k, items, nameOf){
+    var cur=arr(k)||[], have={}, pend=[], i, x;
+    for(i=0;i<cur.length;i++){ x=cur[i]; if(x){ have[x.id||'']=1; if(nameOf) have['n:'+(x[nameOf]||'')]=1; } }
+    for(i=0;i<(items||[]).length;i++){
+      x=items[i];
+      if(x&&!have[x.id||'']&&(!nameOf||!have['n:'+(x[nameOf]||'')])) pend.push(x);
     }
-    /* CPA 默认题库：独立 cpaVer 驱动，跨版本升级补装一次。按库 id 与库名查重追加（老用户已手动导入
-     * 同名库 / 同 id 库的跳过该项），mockPapers 已存在且没有 CPA 卷时追加——绝不改动用户已有条目 */
+    for(i=0;i<pend.length;i++){
+      try{ localStorage.setItem(k, JSON.stringify(cur.concat(pend.slice(0,i+1)))); }
+      catch(e){ return pend.length-i; }
+    }
+    return 0;
+  }
+  try{
+    /* 演示内容：demoVer 驱动，只补空缺；写失败静默（下次打开重试），不打扰 */
+    if(localStorage.getItem(P+'demoVer')!=='%DEMO_VER%'){
+      var f1=0, f2=0, b=arr(P+'banks'), s=arr(P+'essayQs');
+      if((!b||!b.length)&&window.__EC_DEMO_BANKS__&&window.__EC_DEMO_BANKS__.length) f1=mergeIn(P+'banks', window.__EC_DEMO_BANKS__, 'name');
+      if((!s||!s.length)&&window.__EC_DEMO_ESSAY__&&window.__EC_DEMO_ESSAY__.length){
+        try{ localStorage.setItem(P+'essayQs', JSON.stringify(window.__EC_DEMO_ESSAY__)); }catch(e){ f2=1; }
+      }
+      if(!f1&&!f2) localStorage.setItem(P+'demoVer','%DEMO_VER%');
+    }
+    /* CPA 默认题库：独立 cpaVer 驱动，跨版本补装；逐库逐卷查重追加，全部装完才落标记 */
     if(localStorage.getItem(P+'cpaVer')!=='%CPA_VER%'){
-      var ab=arr(P+'banks')||[];
-      var have={}; ab.forEach(function(x){ if(x){ have[x.id||'']=1; have['n:'+(x.name||'')]=1; } });
-      var add=(window.__EC_CPA_BANKS__||[]).filter(function(x){ return x&&!have[x.id||'']&&!have['n:'+(x.name||'')]; });
-      if(add.length){
-        try{ localStorage.setItem(P+'banks', JSON.stringify(ab.concat(add))); }
-        catch(e){ alert('CPA 题库写入失败：本地存储空间不足或被禁用。\\n可在「题库管理」单独导入题库文件。'); }
-      }
       var mp=arr(P+'mockPapers');
-      if(mp!==null&&!mp.some(function(x){ return x&&/^mpcpa-/.test(x.id||''); })&&(window.__EC_CPA_PAPERS__||[]).length){
-        try{ localStorage.setItem(P+'mockPapers', JSON.stringify(mp.concat(window.__EC_CPA_PAPERS__))); }catch(e){}
-      }
-      localStorage.setItem(P+'cpaVer','%CPA_VER%');
+      var f3=mergeIn(P+'banks', window.__EC_CPA_BANKS__, 'name');
+      var f4=(mp!==null)?mergeIn(P+'mockPapers', window.__EC_CPA_PAPERS__):0;
+      if(!f3&&!f4) localStorage.setItem(P+'cpaVer','%CPA_VER%');
+      else alert('CPA 题库只装进了一部分：本浏览器未允许本地存储，或存储空间被占满（同一浏览器打开的本地 HTML 共用同一份存储配额）。已装进的库不受影响；清理空间或换 Chrome/Edge 普通窗口后重新打开本文件，会自动补齐剩余题库。');
     }
   }catch(e){
     alert('演示内容灌入异常：'+e.message+'\\n若题库为空，请换 Chrome/Edge 普通窗口重新打开。');
