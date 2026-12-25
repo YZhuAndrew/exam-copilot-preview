@@ -7,6 +7,9 @@
   ecp-snapshots / ecp-mount），与正式版（ec:）在同一浏览器 file:// 下互不相通。
 - 演示内容（demo/demo-content.json）为自编演示数据，仅用于展示功能：空库时一次性灌入，
   本机已有题库/写作题则整体跳过，绝不覆盖用户数据。
+- 默认题库（demo/cpa-content.json，由 demo/make_cpa_content.mjs 从旧仓 banks-src/ 的 CPA 六科
+  开源题库生成）与演示内容一并注入：题库并入 ecp:banks 首灌，模拟卷由 parts/p04b 的
+  getMockPapers 在空卷时与演示卷合并写入。来源与免责口径见 README / THIRD-PARTY-NOTICES.md。
 
 用法：
   python3 build.py
@@ -23,13 +26,15 @@ import sys
 ROOT = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(ROOT, 'exam-copilot-preview.html')
 DEMO_PATH = os.path.join(ROOT, 'demo', 'demo-content.json')
-DEMO_VER = 'demo-1'
+CPA_PATH = os.path.join(ROOT, 'demo', 'cpa-content.json')
+DEMO_VER = 'demo-2'
 DENY = ('面试', '竞岗', '演讲', 'renderInterview', 'renderSpeech', '横税', '上饶', '强基培训')
 
 INJECT = """<script>
 /* ===== 演示内容灌入（build.py 生成，勿手改）：存储前缀 ecp:，空库时一次性写入，绝不覆盖已有数据 ===== */
 window.__EC_DEMO_BANKS__=__BANKS__;
 window.__EC_DEMO_ESSAY__=__ESSAY__;
+window.__EC_DEMO_PAPERS__=__PAPERS__;
 (function(){
   var P='ecp:';
   function hasReal(k){ try{ var v=JSON.parse(localStorage.getItem(k)||'null'); return Array.isArray(v)&&v.length>0; }catch(e){ return false; } }
@@ -101,10 +106,21 @@ def load_demo():
     return banks, essay
 
 
-def inject(html, banks, essay):
+def load_cpa():
+    """CPA 六科默认题库（demo/make_cpa_content.mjs 生成）：已是最终存储结构，直接注入。"""
+    if not os.path.exists(CPA_PATH):
+        print('⚠ 未找到 demo/cpa-content.json，产物不含 CPA 默认题库')
+        return [], []
+    d = json.load(open(CPA_PATH, encoding='utf-8'))
+    return d.get('banks') or [], d.get('papers') or []
+
+
+def inject(html, banks, essay, papers):
     b_compact = json.dumps(banks, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/') if banks else 'null'
     s_compact = json.dumps(essay, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/') if essay else 'null'
-    script = INJECT.replace('__BANKS__', b_compact).replace('__ESSAY__', s_compact).replace('%DEMO_VER%', DEMO_VER)
+    p_compact = json.dumps(papers, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/') if papers else 'null'
+    script = (INJECT.replace('__BANKS__', b_compact).replace('__ESSAY__', s_compact)
+              .replace('__PAPERS__', p_compact).replace('%DEMO_VER%', DEMO_VER))
     marker = '<meta charset="UTF-8">'
     out = html.replace(marker, marker + '\n' + script, 1)
     if out == html:
@@ -116,8 +132,13 @@ if __name__ == '__main__':
     html = merge_parts()
     guard(html)
     banks, essay = load_demo()
+    cpa_banks, cpa_papers = load_cpa()
+    banks = (banks or []) + cpa_banks
+    papers = cpa_papers
     if banks:
-        print(f'✓ 演示内容：题库 {len(banks)} 个共 {sum(len(b["questions"]) for b in banks)} 题、写作题 {len(essay)} 道')
-    html = inject(html, banks, essay)
+        print(f'✓ 演示与默认内容：题库 {len(banks)} 个共 {sum(len(b["questions"]) for b in banks)} 题'
+              f'（演示 {len(banks) - len(cpa_banks)} 库 ＋ CPA 默认 {len(cpa_banks)} 库）、'
+              f'写作题 {len(essay)} 道、默认模拟卷 {len(papers)} 张')
+    html = inject(html, banks, essay, papers)
     open(OUT, 'w', encoding='utf-8').write(html)
     print(f'✓ {os.path.basename(OUT)} 生成（{len(html) / 1024:.0f} KB）')

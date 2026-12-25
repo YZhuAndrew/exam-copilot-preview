@@ -1425,7 +1425,7 @@ function importPanelHtml(prefix,hint){
     </div>
     <textarea class="code" data-${prefix}ta style="min-height:110px;margin-top:8px" placeholder="把（其他 AI 生成的）题目 JSON 粘贴到这里…"></textarea>
     <div style="margin-top:6px"><button class="btn sm primary" data-${prefix}go>${ic('upload')} 导入</button></div>
-    <div class="small muted" style="margin-top:6px">导入的题目与材料由使用者自行提供，其来源、准确性与版权由使用者负责确认；本应用仅提供练习功能，不内置任何题库内容。<br>如想持续更新、获取、分享题库，可关注观溳公众号。</div>
+    <div class="small muted" style="margin-top:6px">本应用预置的默认题库来自互联网公开渠道获取的开源题库，仅供学习交流；如认为相关内容涉及版权侵权，请通过 GitHub Issue 或公众号「观溳」联系作者。除此之外，导入的题目与材料由使用者自行提供，其来源、准确性与版权由使用者负责确认。<br>如想持续更新、获取、分享题库，可关注观溳公众号。</div>
   </div>`;
 }
 function bindImportPanel(prefix, dl, tmplObj, importer){

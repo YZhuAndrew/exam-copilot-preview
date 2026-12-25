@@ -26,13 +26,13 @@
   </tr>
 </table>
 
-*截图即真实界面：内置两个自编演示题库与一张演示模拟卷，首次打开自动灌入，绝不覆盖已有数据。*
+*截图即真实界面：内置两个自编演示题库、一张演示模拟卷与注会六科默认题库，首次打开自动灌入，绝不覆盖已有数据。*
 
 ## 快速开始
 
 1. 从官网 <https://exam.yzhu.host> 的「更新与反馈」下载（国内直连，无需访问 GitHub），或从 [最新 Release](https://github.com/YZhuAndrew/exam-copilot-preview/releases/latest) 下载 `exam-copilot-preview.html`（备用）；
 2. 用 Chrome / Edge / Safari 打开（双击即可，无需安装、无需联网）；
-3. 演示内容自动就位，直接开始刷题。想刷自己的题，把整理好的 CSV / XLSX 拖进「题库管理」即可。
+3. 演示内容与默认题库自动就位，开箱即刷——内置注会（CPA）六科默认题库：328 道客观题＋6 张主观题模拟卷，整理自互联网公开渠道获取的开源题库，仅供学习交流，题目与解析未经官方教材逐题核对。想刷自己的题，把整理好的 CSV / XLSX 拖进「题库管理」即可。
 
 配置 AI（可选）：「设置 → AI 接口」填入任意 OpenAI 兼容接口（如智谱、DeepSeek），API Key 只保存在本机浏览器；导出备份时会自动剥离 Key。
 
@@ -43,7 +43,7 @@
 | 客观题练习 | 单选 / 多选 / 判断；选项乱序、键盘作答、逐题解析、AI 问答 |
 | 题库管理 | CSV / XLSX 导入（列名自动识别）、同库去重合并、启用开关、拖拽排序、导出 |
 | 错题本 | FSRS 间隔复习、卡片模式、AI 补逐项解析、AI 变式题、薄弱点看板、导出 Anki |
-| 模拟考试 | 内置演示卷、试卷 JSON 导入、客观题自动判分、主观题 AI 评分 |
+| 模拟考试 | 内置演示卷与 CPA 六科主观题默认卷、试卷 JSON 导入、客观题自动判分、主观题 AI 评分 |
 | 试卷打印 | 按筛选抽题组卷，试卷 / 答案卷 / 试卷＋答案三种版式，浏览器打印即 PDF |
 | 写作练习 | 申论题库、AI 出题 / 补写范文 / 评分、版本曲线、素材库联动收藏 |
 | 素材库 | 亮点金句收集，按标签管理，一键复制 |
@@ -66,12 +66,13 @@
 <summary><b>从源码构建（维护者）</b></summary>
 
 ```bash
-python3 build.py        # 合并 parts/ 并注入演示内容 → exam-copilot-preview.html
+python3 build.py        # 合并 parts/ 并注入演示内容与默认题库 → exam-copilot-preview.html
 node test/regression.mjs
 ```
 
 - `parts/` 是源码分片（按文件名序合并），改代码只改这里；
-- `demo/demo-content.json` 是演示内容，构建时注入，空库时灌入、绝不覆盖用户数据；
+- `demo/demo-content.json` 是自编演示内容，构建时注入，空库时灌入、绝不覆盖用户数据；
+- `demo/cpa-content.json` 是 CPA 六科默认题库（由 `demo/make_cpa_content.mjs` 从旧仓 `banks-src/` 的开源题库 CSV 重新生成，见 `demo/cpa-content.json` 的 `_note`），构建时一并注入，题库并入首灌、模拟卷在空卷时写入，同样不覆盖用户数据；
 - 发版：改 `parts/p01-head.html` 里的 `EC_VERSION` → 构建 → 回归 → `cp exam-copilot-preview.html site/download/`（官网「下载到本机 / 在线打开」直链随 site 推送即时生效）→ `gh release create vX.Y.Z exam-copilot-preview.html`（附件名固定，应用内「下载新版」直链才生效）。
 
 </details>
@@ -81,7 +82,7 @@ node test/regression.mjs
 <details>
 <summary>点开阅读</summary>
 
-**一、功能边界。** 备考 Copilot Preview（下称「本应用」）是一个离线单文件工具，仅提供题目练习、错题复习、组卷打印、统计等软件功能本身；本应用不提供、不内置、不分发任何受版权保护的题库内容。应用预置的演示题目为自编数据，仅用于展示功能。
+**一、功能边界与预置内容。** 备考 Copilot Preview（下称「本应用」）是一个离线单文件工具，提供题目练习、错题复习、组卷打印、统计等软件功能。应用预置内容分两类：演示题目与写作题为作者自编，仅用于展示功能；默认题库（注册会计师六科客观题与主观题模拟卷）为作者从互联网公开渠道获取的开源题库整理而成，题目与解析未经官方教材逐题核对，仅供学习交流，请自行甄别。预置题库内容版权归原作者所有；如权利人认为相关内容构成侵权，请通过 [GitHub Issue](https://github.com/YZhuAndrew/exam-copilot-preview/issues/new) 或公众号「观溳」联系作者，核实后立即移除。
 
 **二、导入内容与版权。** 使用者通过导入、粘贴等方式加入本应用的题目、材料、解析等内容（下称「导入内容」），其来源、准确性、合法性与版权由使用者自行确认并承担相应责任。本应用不审查、不背书导入内容，也不将其上传至任何服务器；使用者应确保导入内容仅用于个人学习等合法用途，并遵守相关法律法规及所在单位的规定。
 
@@ -95,4 +96,4 @@ node test/regression.mjs
 
 ## 许可证
 
-[MIT](LICENSE)。内嵌第三方组件：[ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs)（MIT）、[Lucide](https://lucide.dev)（ISC），声明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+[MIT](LICENSE)。内嵌第三方组件：[ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs)（MIT）、[Lucide](https://lucide.dev)（ISC）；预置的默认题库为互联网公开渠道获取的开源题库整理（[123xzw999/cpa-accounting](https://github.com/123xzw999/cpa-accounting)），声明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

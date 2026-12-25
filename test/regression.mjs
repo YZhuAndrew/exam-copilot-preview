@@ -54,18 +54,20 @@ console.log('4 演示内容灌入：首灌 / 幂等 / 已有数据不覆盖 / �
   const run = (over) => {
     const store = makeStore(over);
     const alerts = [];
-    const ctx = { window: { __EC_DEMO_BANKS__: [{ id: 'bk:demo1', name: '演示库', questions: [{ uid: 'demo1:1:1' }] }], __EC_DEMO_ESSAY__: [{ id: 'demo-essay-1', title: '演示写作' }] },
+    const ctx = { window: { __EC_DEMO_BANKS__: [{ id: 'bk:demo1', name: '演示库', questions: [{ uid: 'demo1:1:1' }] }],
+      __EC_DEMO_ESSAY__: [{ id: 'demo-essay-1', title: '演示写作' }], __EC_DEMO_PAPERS__: [{ id: 'mpdemo', title: '演示卷' }] },
       localStorage: store, alert: m => alerts.push(m) };
     ctx.window.localStorage = store;
     vm.createContext(ctx);
     vm.runInContext(script, ctx);
     return { store, alerts };
   };
-  const demoVer = 'demo-1';   /* demoVer 存的是裸字符串，非 JSON */
+  const demoVer = 'demo-2';   /* demoVer 存的是裸字符串，非 JSON */
   const r1 = run();
-  ok(JSON.parse(r1.store.getItem('ecp:banks')).length === 2
+  const banks1 = JSON.parse(r1.store.getItem('ecp:banks'));
+  ok(banks1.length === 8 && banks1.reduce((n, b) => n + b.questions.length, 0) === 344
      && JSON.parse(r1.store.getItem('ecp:essayQs')).length === 2
-     && r1.store.getItem('ecp:demoVer') === demoVer, '首灌：演示题库与写作题写入，版本标记落盘');
+     && r1.store.getItem('ecp:demoVer') === demoVer, '首灌：演示＋CPA 题库写入（8 库 344 题）与写作题，版本标记落盘');
   const ownBanks = JSON.stringify([{ id: 'user', name: '自有库', questions: [{ uid: 'u1' }] }]);
   const r2 = run({ 'ecp:banks': ownBanks, 'ecp:essayQs': JSON.stringify([{ id: 'own', title: '自己的题' }]), 'ecp:demoVer': demoVer });
   ok(r2.store.getItem('ecp:banks') === ownBanks && JSON.parse(r2.store.getItem('ecp:essayQs'))[0].id === 'own',
@@ -75,6 +77,39 @@ console.log('4 演示内容灌入：首灌 / 幂等 / 已有数据不覆盖 / �
     '已有题库不覆盖，但空缺的写作题仍补灌');
   const r4 = run({ '.__throw__': 1 });
   ok(r4.alerts.some(a => a.includes('演示题库写入失败')), '写失败：弹告警不中断');
+}
+
+console.log('4b CPA 默认题库与模拟卷：注入完整 / 首灌合并 / 已有不动');
+{
+  const CPA_IDS = ['bk:cpa-acc', 'bk:cpa-aud', 'bk:cpa-fm', 'bk:cpa-tax', 'bk:cpa-law', 'bk:cpa-str'];
+  const CPA_TITLES = ['CPA会计·主观题专项', 'CPA审计·主观题专项', 'CPA财务成本管理·主观题专项',
+    'CPA税法·主观题专项', 'CPA经济法·主观题专项', 'CPA公司战略与风险管理·主观题专项'];
+  const missing = [...CPA_IDS, ...CPA_TITLES].filter(s => !html.includes(s));
+  ok(!missing.length, '产物注入六个 CPA 题库 id 与六张主观卷标题' + (missing.length ? '，缺：' + missing.join('、') : ''));
+  ok(html.includes('window.__EC_DEMO_PAPERS__=[') && html.includes("localStorage.getItem(P+'demoVer')==='demo-2'"),
+    '灌入脚本注入默认模拟卷变量并升版 demo-2');
+  ok(part('p07-stats-settings.html').includes('从互联网公开渠道获取的开源题库整理而成')
+     && part('p01-head.html').includes('默认题库来自互联网公开渠道获取的开源题库'),
+    '免责声明与导入面板含题库来源与侵权联系口径');
+
+  /* getMockPapers：空卷首灌 = 演示卷 + 6 张 CPA 卷一次写入；已有试卷绝不追加 */
+  const p04b = part('p04b-mock.html');
+  const fn = grab(p04b, /function getMockPapers[\s\S]*?\n\}/);
+  const mk = (existing, papers) => {
+    let stored = existing, writes = 0;
+    const ctx = { window: { __EC_DEMO_PAPERS__: papers },
+      DB: { read: () => stored, write: (k, v) => { writes++; stored = v; } },
+      buildDemoPaper: () => ({ id: 'demo-paper', title: '演示卷' }) };
+    vm.createContext(ctx); vm.runInContext(fn, ctx);
+    return { out: vm.runInContext('getMockPapers()', ctx), stored, writes };
+  };
+  const CPA6 = CPA_IDS.map((id, i) => ({ id: 'mpcpa-' + i }));
+  const r1 = mk(null, CPA6);
+  ok(Array.isArray(r1.out) && r1.out.length === 7 && r1.out[0].id === 'demo-paper' && r1.writes === 1,
+    '空卷首灌：演示卷＋6 张 CPA 默认卷一次写入');
+  const own = JSON.stringify([{ id: 'my-paper' }]);
+  const r2 = mk(own, CPA6);
+  ok(r2.stored === own && r2.writes === 0, '已有试卷（含删到只剩一张）绝不追加');
 }
 
 console.log('5 导入消毒：id 白名单 / 难度钳制 / AI 标注枚举 / 数值化');
