@@ -1067,7 +1067,7 @@ const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 /* 应用版本：与 GitHub Release tag（去掉 v 前缀）保持一致；设置→关于「检查更新」据此比较。
  * 发版流程：改这里 → python3 build.py → gh release create vX.Y.Z exam-copilot-preview.html */
-const EC_VERSION = '0.1.0';
+const EC_VERSION = '0.1.1';
 /* Lucide 图标（内联 SVG，symbol 定义见 body 顶部雪碧图；改图标先核对 symbol id） */
 const ic = (n,c) => '<svg class="i'+(c?' '+c:'')+'" aria-hidden="true"><use href="#ic-'+n+'"/></svg>';
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
