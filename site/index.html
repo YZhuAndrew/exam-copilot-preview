@@ -967,7 +967,7 @@ svg{flex:none}
   <div class="footer-legal" id="disclaimer">
     <div class="wrap">
       <p>备考 Copilot 为离线单文件工具，不提供、不内置、不分发任何受版权保护的题库内容，应用预置示例题为自编演示数据；AI 相关功能为可选项，生成内容可能存在错误，使用前请自行核对；随附开源题库仅供个人备考学习使用。</p>
-      <p class="copy">© 2026 观溳 · 备考 Copilot · 让每一次练习都有回响<span id="busuanzi_container_site_pv" style="display:none"> · 本页累计访问 <span id="busuanzi_value_site_pv"></span> 次</span></p>
+      <p class="copy">© 2026 观溳 · 备考 Copilot · 让每一次练习都有回响<span id="pvline" style="display:none"> · 本页累计访问 <span id="pvvalue"></span> 次</span></p>
     </div>
   </div>
 </footer>
@@ -1050,8 +1050,19 @@ svg{flex:none}
     }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
     rv.forEach(function(el){ io.observe(el); });
   }
+  /* 页脚访问计数（2026-12-26 起同域自托管，替代不蒜子）：POST /api/visit 自增并返回；失败保持隐藏 */
+  var pvLine = document.getElementById('pvline');
+  if (pvLine) {
+    fetch('/api/visit', { method: 'POST' }).then(function(r){
+      return r.ok ? r.json() : null;
+    }).then(function(d){
+      if (d && typeof d.count === 'number' && document.getElementById('pvvalue')) {
+        document.getElementById('pvvalue').textContent = d.count;
+        pvLine.style.display = 'inline';
+      }
+    }).catch(function(){});
+  }
 })();
 </script>
-<script async src="https://busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script>
 </body>
 </html>
