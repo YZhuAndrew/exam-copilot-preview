@@ -73,7 +73,7 @@ node test/regression.mjs
 - `parts/` 是源码分片（按文件名序合并），改代码只改这里；
 - `demo/demo-content.json` 是自编演示内容，构建时注入，空库时灌入、绝不覆盖用户数据；
 - `demo/cpa-content.json` 是 CPA 六科默认题库（由 `demo/make_cpa_content.mjs` 从旧仓 `banks-src/` 的开源题库 CSV 重新生成，见 `demo/cpa-content.json` 的 `_note`），构建时一并注入，题库并入首灌、模拟卷在空卷时写入，同样不覆盖用户数据；
-- 发版：改 `parts/p01-head.html` 里的 `EC_VERSION` → 构建 → 回归 → `cp exam-copilot-preview.html site/download/`（官网「下载到本机 / 在线打开」直链随 site 推送即时生效）→ `gh release create vX.Y.Z exam-copilot-preview.html`（附件名固定，应用内「下载新版」直链才生效）。
+- 发版：改 `parts/p01-head.html` 里的 `EC_VERSION` → 构建 → 回归 → `gh release create vX.Y.Z exam-copilot-preview.html`（附件名固定，应用内「下载新版」直链才生效）→ 同步官网下载副本：到官网仓 `exam-copilot-web`（私有）跑 `./sync-preview.sh` 并推送，官网「下载到本机 / 在线打开」读的是那里的副本。
 
 </details>
 
