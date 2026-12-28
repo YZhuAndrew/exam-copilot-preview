@@ -1,0 +1,22 @@
+name: Deploy to EdgeOne Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 单文件站：exam-copilot-preview.html 直接作为入口 index.html，零构建
+      - name: Assemble deploy directory
+        run: |
+          mkdir -p deploy
+          cp exam-copilot-preview.html deploy/index.html
+
+      - name: Deploy to EdgeOne Pages
+        run: npx edgeone pages deploy ./deploy -n exam-copilot-preview -t "${{ secrets.EDGEONE_API_TOKEN }}" -e production
