@@ -684,7 +684,7 @@ return `
           <a class="btn sm" id="updDl" href="https://github.com/${EC_REPO}/releases/latest/download/exam-copilot-preview.html" target="_blank" rel="noopener" hidden>${ic('download')} 下载新版</a>
           <a class="btn sm" id="updRel" href="https://github.com/${EC_REPO}/releases/latest" target="_blank" rel="noopener" hidden>${ic('external-link')} 发布页</a>
         </div>
-        <div class="small muted" style="margin-top:6px">启动后每日静默检查一次（仅访问 GitHub Releases，不上传任何数据）；下载新文件替换旧 HTML 即完成更新，本机数据不受影响。</div>
+        <div class="small muted" style="margin-top:6px">启动后每日静默检查一次（只读版本信息，不上传任何数据；国内优先访问官网，GitHub 自动兜底）；下载新文件替换旧 HTML 即完成更新，本机数据不受影响。</div>
       </div>
       <div style="margin-top:14px">
         <div class="small" style="font-weight:600;margin-bottom:6px">${ic('message-square')} 反馈</div>
@@ -717,6 +717,7 @@ return `
  * 反馈：生成环境信息（仅元数据，不含题目与作答内容），GitHub Issue 深链接预填，
  * 或复制后经公众号「观溳」消息发送——应用无服务器无法自动上报，跳转与复制是零后端的最佳形态 */
 const EC_REPO = 'YZhuAndrew/exam-copilot-preview';
+const EC_SITE = 'https://exam.yzhu.host';   /* 官网：version.json 更新源与下载直链，国内可达，GitHub 只作兜底 */
 function verGreater(a, b) {   /* 版本号 a > b？段数字逐段比较，缺段补 0；任一段非数字返回 false */
   const pa = String(a).split('.'), pb = String(b).split('.');
   if (pa.some(x => !/^\d+$/.test(x)) || pb.some(x => !/^\d+$/.test(x))) return false;
@@ -749,6 +750,7 @@ function renderUpdateOut(u) {
   const out = $('#updOut'); if (!out) return;
   const dl = $('#updDl'), rel = $('#updRel');
   const meta = $('#updMeta');
+  if (dl) dl.href = (u && u.dl) || ('https://github.com/' + EC_REPO + '/releases/latest/download/exam-copilot-preview.html');   /* 下载地址跟随检查源 */
   if (meta) meta.textContent = u && u.checkedAt ? ' · 上次检查 ' + fmtT(u.checkedAt) : '';
   if (!u) { out.innerHTML = '<div class="small muted">尚未检查过更新。</div>'; if (rel) rel.hidden = false; return; }
   if (u.none) { out.innerHTML = '<div class="small muted">仓库暂无发布版本。</div>'; if (rel) rel.hidden = false; if (dl) dl.hidden = true; return; }
@@ -768,26 +770,37 @@ async function checkUpdate(force) {
   const GATE = 20 * 3600 * 1000;
   const u0 = DB.read('updateInfo', null);
   if (!force && u0 && u0.checkedAt && Date.now() - u0.checkedAt < GATE) return u0;   /* 每日至多一次 */
-  let u;
-  try {
+  let u = null;
+  try {   /* 官网 version.json 优先：国内访问 GitHub API 常静默失败（2026-12-29 用户拍板的自有域名兜底，实际是主源） */
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort('timeout'), 8000);
-    const res = await fetch('https://api.github.com/repos/' + EC_REPO + '/releases/latest',
-      { headers: { Accept: 'application/vnd.github+json' }, signal: ctrl.signal });
+    const res = await fetch(EC_SITE + '/version.json?t=' + Date.now(), { signal: ctrl.signal });
     clearTimeout(timer);
-    if (res.status === 404) u = { tag: '', body: '', url: 'https://github.com/' + EC_REPO + '/releases', at: 0, none: true };
-    else {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const j = await res.json();
-      u = { tag: String(j.tag_name || ''), body: String(j.body || ''),
-        url: String(j.html_url || ('https://github.com/' + EC_REPO + '/releases')), at: +(new Date(j.published_at || 0)) || 0 };
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const a = (await res.json()).app || {};
+    const file = EC_SITE + (a.url || '/download/exam-copilot-preview.html');
+    u = { tag: a.version ? 'v' + String(a.version) : '', body: String(a.notes || ''), url: file, dl: file, at: 0 };
+  } catch (siteErr) {
+    try {   /* 本站不可达再走 GitHub Releases */
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort('timeout'), 8000);
+      const res = await fetch('https://api.github.com/repos/' + EC_REPO + '/releases/latest',
+        { headers: { Accept: 'application/vnd.github+json' }, signal: ctrl.signal });
+      clearTimeout(timer);
+      if (res.status === 404) u = { tag: '', body: '', url: 'https://github.com/' + EC_REPO + '/releases', at: 0, none: true };
+      else {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const j = await res.json();
+        u = { tag: String(j.tag_name || ''), body: String(j.body || ''),
+          url: String(j.html_url || ('https://github.com/' + EC_REPO + '/releases')), at: +(new Date(j.published_at || 0)) || 0 };
+      }
+    } catch (_) {
+      if (force) throw new Error('检查失败：网络不可达或更新源访问受限');
+      return u0;   /* 自动检查一律静默 */
     }
-    u.checkedAt = Date.now();
-    DB.write('updateInfo', u);
-  } catch (_) {
-    if (force) throw new Error('检查失败：网络不可达或 GitHub 访问受限');
-    return u0;   /* 自动检查一律静默 */
   }
+  u.checkedAt = Date.now();
+  DB.write('updateInfo', u);
   return u;
 }
 function bindSetAbout() {
