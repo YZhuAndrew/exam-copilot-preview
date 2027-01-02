@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* 备考 Copilot Preview 回归测试。
+/* 观溳备考 Preview 回归测试。
  * 断言：产物构建一致、逐 script 块语法、禁词与存储前缀守卫、演示内容灌入（首灌/幂等/不覆盖/写失败告警）、
  * 导入消毒（id 白名单 / 难度钳制 / AI 标注枚举 / 数值化）、演示模拟卷可构建。
  * 用法：node test/regression.mjs */

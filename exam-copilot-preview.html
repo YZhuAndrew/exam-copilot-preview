@@ -53,10 +53,10 @@ window.__EC_CPA_PAPERS__=[{"id":"mpcpa-acc","title":"CPA会计·主观题专项"
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="备考 Copilot Preview">
+<meta name="apple-mobile-web-app-title" content="观溳备考 Preview">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="theme-color" content="#f6f7f9">
-<title>备考 Copilot Preview</title>
+<title>观溳备考 Preview</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Crect width='120' height='120' rx='28' fill='%231e4e79'/%3E%3Cpath d='M90 60A30 30 0 1 1 60 30' stroke='white' stroke-width='12' stroke-linecap='round'/%3E%3Cpath d='M82 38L46 54L57 63L66 74L82 38Z' fill='%23D98A4E' stroke='%23D98A4E' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
 <script>
 /* 首屏前套主题：读 ec:settings.display.theme（auto 跟随系统/light/dark）与 display.palette（配色主题），
@@ -1074,7 +1074,7 @@ a:focus-visible,button:focus-visible,summary:focus-visible,[tabindex]:focus-visi
   <aside id="sb">
     <div class="sb-head">
       <div class="logo" title="观溳AI·制作·分享"><svg viewBox="0 0 120 120" fill="none" aria-hidden="true" style="width:30px;height:30px;display:block"><path d="M90 60A30 30 0 1 1 60 30" stroke="currentColor" stroke-width="12" stroke-linecap="round"/><path d="M82 38L46 54L57 63L66 74L82 38Z" fill="#D98A4E" stroke="#D98A4E" stroke-width="2" stroke-linejoin="round"/></svg></div>
-      <div class="tt">备考 Copilot<small>Preview · 只属于你的考试搭子</small></div>
+      <div class="tt">观溳备考<small>Preview · 只属于你的考试搭子</small></div>
       <button id="sbToggle" title="收起为图标栏" aria-label="收起为图标栏"><svg class="i"><use href="#ic-panel-left-close"/></svg></button>
       <button id="sbHide" title="完全隐藏边栏" aria-label="完全隐藏边栏"><svg class="i"><use href="#ic-x"/></svg></button>
     </div>
@@ -1115,7 +1115,7 @@ a:focus-visible,button:focus-visible,summary:focus-visible,[tabindex]:focus-visi
 <script>
 'use strict';
 /* ================================================================
- * 备考 Copilot Preview —— 单文件零依赖备考训练工具
+ * 观溳备考 Preview —— 单文件零依赖备考训练工具（原名「备考 Copilot」，2027-01 更名）
  * 模块：客观题练习 / 题库管理 / 错题本 / 试卷生成与打印 / 模拟考试 / 主观题练习 / 数据统计 / 设置
  * 数据全部保存在浏览器 localStorage，可导出 JSON 备份
  * ================================================================ */
@@ -1125,7 +1125,7 @@ const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 /* 应用版本：与 GitHub Release tag（去掉 v 前缀）保持一致；设置→关于「检查更新」据此比较。
  * 发版流程：改这里 → python3 build.py → gh release create vX.Y.Z exam-copilot-preview.html */
-const EC_VERSION = '0.1.6';
+const EC_VERSION = '0.1.7';
 /* Lucide 图标（内联 SVG，symbol 定义见 body 顶部雪碧图；改图标先核对 symbol id） */
 const ic = (n,c) => '<svg class="i'+(c?' '+c:'')+'" aria-hidden="true"><use href="#ic-'+n+'"/></svg>';
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -7336,7 +7336,7 @@ function setAboutPageHtml(){
 return `
     <div class="setpage" id="set-about">
       <h3>${ic('info')} 关于</h3>
-      <div class="small">备考 Copilot Preview —— 单文件零依赖备考训练工具（笔试刷题 / 申论打磨 / 模拟考试）。<br>
+      <div class="small">观溳备考 Preview —— 单文件零依赖备考训练工具（笔试刷题 / 申论打磨 / 模拟考试）。<br>
       建议使用 Chrome / Edge 浏览器；数据不出本机。如遇 AI 调用跨域(CORS)失败，可更换支持浏览器直连的接口地址。</div>
       <div style="margin-top:14px">
         <div class="small" style="font-weight:600;margin-bottom:6px">${ic('history')} 版本与更新</div>
@@ -7378,7 +7378,7 @@ return `
       <details class="hintfold" style="margin-top:12px">
         <summary>免责声明</summary>
         <div class="hfbody small muted">
-          <p style="margin:6px 0"><b>一、功能边界与预置内容。</b>备考 Copilot（下称「本应用」）是一个离线单文件工具，提供题目练习、错题复习、组卷打印、统计等软件功能。应用预置内容分两类：演示题目与写作题为作者自编，仅用于展示功能；默认题库（注册会计师六科客观题与主观题模拟卷）为作者从互联网公开渠道获取的开源题库整理而成，题目与解析未经官方教材逐题核对，仅供学习交流，请自行甄别。预置题库内容版权归原作者所有；如权利人认为相关内容构成侵权，请通过 GitHub Issue 或公众号「观溳」联系作者，核实后立即移除。</p>
+          <p style="margin:6px 0"><b>一、功能边界与预置内容。</b>观溳备考（原名「备考 Copilot」，2027-01 更名；下称「本应用」）是一个离线单文件工具，提供题目练习、错题复习、组卷打印、统计等软件功能。应用预置内容分两类：演示题目与写作题为作者自编，仅用于展示功能；默认题库（注册会计师六科客观题与主观题模拟卷）为作者从互联网公开渠道获取的开源题库整理而成，题目与解析未经官方教材逐题核对，仅供学习交流，请自行甄别。预置题库内容版权归原作者所有；如权利人认为相关内容构成侵权，请通过 GitHub Issue 或公众号「观溳」联系作者，核实后立即移除。</p>
           <p style="margin:6px 0"><b>二、导入内容与版权。</b>使用者通过导入、粘贴等方式加入本应用的题目、材料、解析等内容（下称「导入内容」），其来源、准确性、合法性与版权由使用者自行确认并承担相应责任。本应用不审查、不背书导入内容，也不将其上传至任何服务器；使用者应确保导入内容仅用于个人学习等合法用途，并遵守相关法律法规及所在单位的规定。</p>
           <p style="margin:6px 0"><b>三、按现状提供。</b>本应用按「现状」提供，在法律允许的最大范围内，作者不对本应用作出任何明示或默示的保证（包括但不限于适销性、特定用途适用性、不侵犯第三方权利、数据不丢失）；因使用或无法使用本应用所造成的任何直接或间接损失，作者在法律允许的范围内不承担赔偿责任。</p>
           <p style="margin:6px 0"><b>四、AI 相关功能。</b>涉及人工智能的功能（出题、解析、评分、问答等）需使用者自行配置第三方模型接口；生成内容由算法自动产出，可能存在错误，须自行核对后再使用；由此产生的接口费用与合规责任由使用者自行承担。</p>

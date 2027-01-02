@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""备考 Copilot Preview 一键构建。
+"""观溳备考 Preview 一键构建。
 
 产物：exam-copilot-preview.html —— 零依赖单文件（parts/ 按文件名序合并 + 演示内容注入）。
 - 无部署产物、无密码门、无个人种子：数据全部存浏览器本地，存储前缀 ecp:（IndexedDB 库名

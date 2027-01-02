@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="hero-title hero-desc">
-  <title id="hero-title">备考 Copilot Preview</title>
+  <title id="hero-title">观溳备考 Preview</title>
   <desc id="hero-desc">单文件零依赖 AI 备考工作台：刷题、FSRS 错题本、模拟考、写作、统计，数据全在本机。右侧为客观题作答的迷你示意。</desc>
 
   <defs>
@@ -15,7 +15,7 @@
     <!-- 左：标题块 -->
     <g id="title-block" transform="translate(64 0)">
       <text x="0" y="86" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" letter-spacing="3" fill="#8fa3b5">SINGLE-FILE · ZERO-DEPENDENCY · LOCAL-FIRST</text>
-      <text x="0" y="166" font-family="'Songti SC', Georgia, serif" font-weight="700" font-size="62" fill="#f6f7f9">备考 Copilot</text>
+      <text x="0" y="166" font-family="'Songti SC', Georgia, serif" font-weight="700" font-size="62" fill="#f6f7f9">观溳备考</text>
       <rect x="520" y="128" width="150" height="42" rx="21" fill="#D98A4E"/>
       <text x="595" y="156" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="21" font-weight="700" fill="#16324f">PREVIEW</text>
       <text x="0" y="218" font-family="'PingFang SC', 'Segoe UI', sans-serif" font-size="26" fill="#dce6ef">一个 HTML 文件，就是一整套 AI 备考工作台</text>

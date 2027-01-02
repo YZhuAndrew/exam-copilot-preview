@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="备考 Copilot Preview">
+<meta name="apple-mobile-web-app-title" content="观溳备考 Preview">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="theme-color" content="#f6f7f9">
-<title>备考 Copilot Preview</title>
+<title>观溳备考 Preview</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Crect width='120' height='120' rx='28' fill='%231e4e79'/%3E%3Cpath d='M90 60A30 30 0 1 1 60 30' stroke='white' stroke-width='12' stroke-linecap='round'/%3E%3Cpath d='M82 38L46 54L57 63L66 74L82 38Z' fill='%23D98A4E' stroke='%23D98A4E' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
 <script>
 /* 首屏前套主题：读 ec:settings.display.theme（auto 跟随系统/light/dark）与 display.palette（配色主题），
@@ -1026,7 +1026,7 @@ a:focus-visible,button:focus-visible,summary:focus-visible,[tabindex]:focus-visi
   <aside id="sb">
     <div class="sb-head">
       <div class="logo" title="观溳AI·制作·分享"><svg viewBox="0 0 120 120" fill="none" aria-hidden="true" style="width:30px;height:30px;display:block"><path d="M90 60A30 30 0 1 1 60 30" stroke="currentColor" stroke-width="12" stroke-linecap="round"/><path d="M82 38L46 54L57 63L66 74L82 38Z" fill="#D98A4E" stroke="#D98A4E" stroke-width="2" stroke-linejoin="round"/></svg></div>
-      <div class="tt">备考 Copilot<small>Preview · 只属于你的考试搭子</small></div>
+      <div class="tt">观溳备考<small>Preview · 只属于你的考试搭子</small></div>
       <button id="sbToggle" title="收起为图标栏" aria-label="收起为图标栏"><svg class="i"><use href="#ic-panel-left-close"/></svg></button>
       <button id="sbHide" title="完全隐藏边栏" aria-label="完全隐藏边栏"><svg class="i"><use href="#ic-x"/></svg></button>
     </div>
@@ -1067,7 +1067,7 @@ a:focus-visible,button:focus-visible,summary:focus-visible,[tabindex]:focus-visi
 <script>
 'use strict';
 /* ================================================================
- * 备考 Copilot Preview —— 单文件零依赖备考训练工具
+ * 观溳备考 Preview —— 单文件零依赖备考训练工具（原名「备考 Copilot」，2027-01 更名）
  * 模块：客观题练习 / 题库管理 / 错题本 / 试卷生成与打印 / 模拟考试 / 主观题练习 / 数据统计 / 设置
  * 数据全部保存在浏览器 localStorage，可导出 JSON 备份
  * ================================================================ */
@@ -1077,7 +1077,7 @@ const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 /* 应用版本：与 GitHub Release tag（去掉 v 前缀）保持一致；设置→关于「检查更新」据此比较。
  * 发版流程：改这里 → python3 build.py → gh release create vX.Y.Z exam-copilot-preview.html */
-const EC_VERSION = '0.1.6';
+const EC_VERSION = '0.1.7';
 /* Lucide 图标（内联 SVG，symbol 定义见 body 顶部雪碧图；改图标先核对 symbol id） */
 const ic = (n,c) => '<svg class="i'+(c?' '+c:'')+'" aria-hidden="true"><use href="#ic-'+n+'"/></svg>';
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
